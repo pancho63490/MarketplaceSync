@@ -1,0 +1,28 @@
+# Se suma a compose.yaml cuando el servidor ya tiene otra app con su propio Caddy.
+# instalar.sh lo activa solo. Limita la memoria para no afectar a esa otra app.
+services:
+  database:
+    command: postgres -c shared_buffers=48MB
+    mem_limit: 256m
+    memswap_limit: 512m
+    oom_score_adj: 400
+
+  app:
+    # La imagen llega ya compilada desde la Mac: aquí no se compila.
+    pull_policy: never
+    mem_limit: 400m
+    memswap_limit: 1000m
+    # Si al servidor se le acaba la memoria, se detiene esta app antes que la otra.
+    oom_score_adj: 600
+    environment:
+      DOTNET_gcServer: "0"
+      DOTNET_GCConserveMemory: "5"
+    networks:
+      default:
+      proxy:
+        aliases: [marketplacesync-app]
+
+networks:
+  proxy:
+    external: true
+    name: ${RED_PROXY:?Falta RED_PROXY en .env}

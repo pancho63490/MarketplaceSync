@@ -34,6 +34,16 @@ Necesitas: Ubuntu 22.04 o más nuevo, 2 GB de memoria recomendados, y un dominio
 
 Para volver atrás: `sudo docker compose stop app` aquí y reactiva el servicio en Render. Lo que haya cambiado después de la copia no estará allá.
 
+## Servidor compartido con otra app
+
+Si el servidor ya tiene otra app con Caddy, `instalar.sh` lo detecta: no instala otro Caddy, limita la memoria de MarketplaceSync y no compila ahí. La app se compila en tu Mac (con Docker abierto) y se manda **antes del paso 3**, y también antes de cada `actualizar.sh`:
+
+```bash
+docker build --platform linux/amd64 --provenance=false -t marketplacesync:servidor "https://github.com/pancho63490/MarketplaceSync.git#fix/estabilizacion-p0-p1" && docker save marketplacesync:servidor | gzip | ssh root@IP_DEL_SERVIDOR 'gunzip | docker load'
+```
+
+El dominio se conecta al final con `conectar-proxy.sh`. Si la otra app se vuelve a publicar y reemplaza su Caddyfile, vuelve a correr `sudo ./conectar-proxy.sh`.
+
 ## Uso diario
 
 | Para | Comando (en `/opt/marketplacesync/deploy/vultr`) |
