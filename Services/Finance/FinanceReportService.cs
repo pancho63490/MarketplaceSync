@@ -101,8 +101,8 @@ public sealed class FinanceReportService
         {
             // Ventas viejas que no se calcularon: con envío estimado, sin guardar.
             var landed = await _profits.LandedCostsAsync(org, missing.SelectMany(o => o.Items).ToList(), settings, cancellationToken);
-            foreach (var order in missing)
-                OrderProfitService.Compute(order, landed, settings, null);
+            foreach (var group in missing.GroupBy(o => (o.MarketplaceAccountId, Shipment: string.IsNullOrWhiteSpace(o.ShippingId) ? "order:" + o.Id : o.ShippingId!)))
+                OrderProfitService.ComputeShipment(group.OrderBy(o => o.Id).ToList(), landed, settings, null);
         }
         var sales = orders.Select(o => new SaleLine(
             o.DateCreated.AddHours(-7), o.ExternalOrderId, o.BuyerNickname,

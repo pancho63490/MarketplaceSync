@@ -58,12 +58,22 @@ public sealed class OrderProfitService
         if (orders.Count == 0)
             return 0;
 
+        // Un carrito son varios pedidos en un solo envío: se calculan juntos para repartir ese costo una sola vez.
+        var shipments = orders.Where(o => !string.IsNullOrWhiteSpace(o.ShippingId)).Select(o => o.ShippingId!).Distinct().ToList();
+        var loaded = orders.Select(o => o.Id).ToList();
+        orders.AddRange(await _context.SalesOrders
+            .Include(o => o.Items)
+            .Where(o => o.OrganizationId == org && o.Status == "paid" && o.ShippingId != null &&
+                        shipments.Contains(o.ShippingId) && !loaded.Contains(o.Id))
+            .ToListAsync(cancellationToken));
+
         var settings = await _pricing.GetOrCreateSettingsAsync(org, cancellationToken);
         var landed = await LandedCostsAsync(org, orders.SelectMany(o => o.Items).ToList(), settings, cancellationToken);
         var tokens = new Dictionary<int, string?>();
 
-        foreach (var order in orders)
+        foreach (var group in orders.GroupBy(o => (o.MarketplaceAccountId, Shipment: string.IsNullOrWhiteSpace(o.ShippingId) ? "order:" + o.Id : o.ShippingId!)))
         {
+            var order = group.First();
             if (!tokens.TryGetValue(order.MarketplaceAccountId, out var token))
             {
                 try { token = await _auth.GetValidAccessTokenAsync(org, order.MarketplaceAccountId); }
@@ -75,23 +85,45 @@ public sealed class OrderProfitService
             if (token is not null && !string.IsNullOrWhiteSpace(order.ShippingId))
                 shipping = await SellerShippingCostAsync(token, order.ShippingId!, cancellationToken);
 
-            Compute(order, landed, settings, shipping);
+            ComputeShipment(group.OrderBy(o => o.Id).ToList(), landed, settings, shipping);
         }
 
         await _context.SaveChangesAsync(cancellationToken);
         return orders.Count;
     }
 
-    /// <summary>La cuenta de una venta (también la usa la vista para el desglose).</summary>
-    public static void Compute(
-        SalesOrder order,
+    /// <summary>Las ventas de un mismo envío: el costo del envío se reparte según lo cobrado en cada una.</summary>
+    public static void ComputeShipment(
+        IReadOnlyList<SalesOrder> orders,
         IReadOnlyDictionary<string, decimal?> landedByItem,
         MarketplaceSync.Web.Models.CrossBorder.CrossBorderSettings settings,
         decimal? realShipping)
     {
+        // Sin dato de Mercado Libre se estima un solo envío, si alguna de las ventas lo lleva.
+        var total = realShipping ?? orders.Max(o => EstimatedShipping(o, settings));
+        var charged = orders.Sum(o => o.TotalAmount);
+        var left = total;
+        for (var i = 0; i < orders.Count; i++)
+        {
+            var share = i == orders.Count - 1 ? left
+                : Math.Round(charged > 0 ? total * orders[i].TotalAmount / charged : total / orders.Count, 2);
+            left -= share;
+            Compute(orders[i], landedByItem, settings, share, realShipping.HasValue);
+        }
+    }
+
+    private static decimal EstimatedShipping(SalesOrder order, MarketplaceSync.Web.Models.CrossBorder.CrossBorderSettings settings) =>
+        order.TotalAmount >= 299m && order.ShippingId is not null ? settings.EstimatedShippingMxn : 0m;
+
+    /// <summary>La cuenta de una venta con la parte del envío que le toca.</summary>
+    private static void Compute(
+        SalesOrder order,
+        IReadOnlyDictionary<string, decimal?> landedByItem,
+        MarketplaceSync.Web.Models.CrossBorder.CrossBorderSettings settings,
+        decimal shipping,
+        bool shippingIsReal)
+    {
         var fees = order.Items.Sum(i => (i.SaleFee ?? 0) * i.Quantity);
-        var shippingIsReal = realShipping.HasValue;
-        var shipping = realShipping ?? (order.TotalAmount >= 299m && order.ShippingId is not null ? settings.EstimatedShippingMxn : 0m);
         var tax = Math.Round(order.TotalAmount * settings.PlatformTaxWithholdingPercent / 100m, 2);
 
         decimal? cost = 0m;
