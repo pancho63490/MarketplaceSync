@@ -170,6 +170,47 @@ namespace MarketplaceSync.Web.Controllers
         }
 
         [HttpGet]
+        public IActionResult ForgotPassword() => View();
+
+        [HttpGet]
+        public IActionResult ResetPassword(string? userId, string? token)
+        {
+            KeepLinkPrivate();
+            if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(token))
+                return RedirectToAction(nameof(ForgotPassword));
+            return View(new ResetPasswordViewModel { UserId = userId, Token = token });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ResetPassword(ResetPasswordViewModel model)
+        {
+            KeepLinkPrivate();
+            if (!ModelState.IsValid)
+                return View(model);
+
+            var result = await MarketplaceSync.Services.Auth.PasswordRecoveryService.ResetAsync(
+                _userManager, model.UserId, model.Token, model.Password);
+            if (!result.Succeeded)
+            {
+                foreach (var error in result.Errors)
+                    ModelState.AddModelError("", error.Description);
+                return View(model);
+            }
+
+            await _signInManager.SignOutAsync();
+            TempData["Success"] = "Contraseña cambiada. Entra con la nueva y quita PasswordRecovery__Email en Render.";
+            return RedirectToAction(nameof(Login));
+        }
+
+        /// <summary>El enlace trae la llave para cambiar la contraseña: no se guarda en caché ni se manda a otros sitios.</summary>
+        private void KeepLinkPrivate()
+        {
+            Response.Headers.CacheControl = "no-store";
+            Response.Headers["Referrer-Policy"] = "no-referrer";
+        }
+
+        [HttpGet]
         public IActionResult AccessDenied()
         {
             return View();

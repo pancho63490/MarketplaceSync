@@ -2,6 +2,12 @@
 
 MarketplaceSync does not store production credentials in the repository. Configure secrets in Render (or the selected hosting platform) as environment variables.
 
+## Forgotten password
+
+1. In Render → Environment, add `PasswordRecovery__Email` with the account email and save (the service restarts).
+2. In Render → Logs, search for `RECUPERAR CONTRASEÑA` and open the link. It works once and expires in one hour; anyone who can read the logs can use it.
+3. Set the new password and remove the variable. While it is set, every restart logs a new link.
+
 ## Database configuration
 
 | Variable | Purpose |

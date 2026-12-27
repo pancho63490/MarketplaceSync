@@ -88,7 +88,10 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IConfigureOptions<Mic
 
 builder.Services.AddIdentity<IdentityUser, IdentityRole>()
     .AddEntityFrameworkStores<AppDbContext>()
+    .AddErrorDescriber<SpanishIdentityErrorDescriber>()
     .AddDefaultTokenProviders();
+builder.Services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = PasswordRecoveryService.LinkLifetime);
+builder.Services.AddHostedService<PasswordRecoveryService>();
 
 builder.Services.ConfigureApplicationCookie(options =>
 {
