@@ -932,6 +932,7 @@ public sealed class PurchaseRadarService : IPurchaseRadarService
         candidate.Status = PurchaseCandidateStatus.Purchased;
         candidate.PurchasedQuantity = quantity;
         candidate.PurchasedUnitCostUsd = cost;
+        candidate.PurchasedUsdToMxnRate = (await _pricingService.GetOrCreateSettingsAsync(organizationId, cancellationToken)).UsdToMxnRate;
         candidate.PurchasedAt = DateTime.UtcNow;
         candidate.ReceivedAt = null;
         candidate.UpdatedAt = DateTime.UtcNow;
@@ -956,6 +957,9 @@ public sealed class PurchaseRadarService : IPurchaseRadarService
         var candidate = await RequireCandidateAsync(organizationId, candidateId, cancellationToken);
         if (candidate.Status != PurchaseCandidateStatus.Purchased || candidate.ProductId is null)
             throw new InvalidOperationException("Solo puedes recibir compras registradas como \"En camino\".");
+
+        if (await SupplyTripService.OpenTripWithAsync(_context, organizationId, candidate.ProductId.Value, cancellationToken) is { } tripName)
+            throw new InvalidOperationException($"Esta compra está en «{tripName}». Recíbela desde Viajes y paquetes para no sumarla dos veces y repartir los gastos.");
 
         var quantity = receivedQuantity ?? candidate.PurchasedQuantity ?? 0;
         if (quantity is < 1 or > 500)

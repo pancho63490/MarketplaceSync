@@ -28,6 +28,7 @@ if [ ! -f app.env ]; then
   fallar "Creé app.env vacío. Pon tus llaves (nano app.env) y vuelve a correr este comando."
 fi
 chmod 600 app.env .env
+asegurar_clave
 for llave in MercadoLibre__ClientId MercadoLibre__ClientSecret; do
   grep -qE "^$llave=.+" app.env || fallar "Falta $llave en app.env."
 done

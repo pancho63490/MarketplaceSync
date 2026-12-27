@@ -338,6 +338,41 @@ namespace MarketplaceSync.Web.Migrations
                     b.ToTable("BotActions");
                 });
 
+            modelBuilder.Entity("MarketplaceSync.Web.Models.Automation.JobRun", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Job")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("Message")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<DateTime>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Job", "Id");
+
+                    b.ToTable("JobRuns");
+                });
+
             modelBuilder.Entity("MarketplaceSync.Web.Models.Automation.PurchaseList", b =>
                 {
                     b.Property<int>("Id")
@@ -368,6 +403,9 @@ namespace MarketplaceSync.Web.Migrations
 
                     b.Property<decimal>("TotalUsd")
                         .HasColumnType("numeric(12,2)");
+
+                    b.Property<decimal?>("UsdToMxnRate")
+                        .HasColumnType("numeric");
 
                     b.HasKey("Id");
 
@@ -1733,8 +1771,8 @@ namespace MarketplaceSync.Web.Migrations
                         .HasColumnType("character varying(300)");
 
                     b.Property<string>("TelegramBotToken")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<string>("TelegramBotUsername")
                         .HasMaxLength(100)
@@ -1785,6 +1823,9 @@ namespace MarketplaceSync.Web.Migrations
                     b.Property<string>("BuyerRfc")
                         .HasMaxLength(13)
                         .HasColumnType("character varying(13)");
+
+                    b.Property<decimal?>("CostUsdToMxnRate")
+                        .HasColumnType("numeric");
 
                     b.Property<string>("CurrencyId")
                         .HasMaxLength(20)
@@ -1858,6 +1899,9 @@ namespace MarketplaceSync.Web.Migrations
 
                     b.Property<decimal>("PaidAmount")
                         .HasColumnType("numeric(18,2)");
+
+                    b.Property<bool?>("ProductCostIsReal")
+                        .HasColumnType("boolean");
 
                     b.Property<decimal?>("ProductCostMxn")
                         .HasColumnType("numeric");
@@ -2656,6 +2700,9 @@ namespace MarketplaceSync.Web.Migrations
 
                     b.Property<decimal?>("PurchasedUnitCostUsd")
                         .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal?>("PurchasedUsdToMxnRate")
+                        .HasColumnType("numeric");
 
                     b.Property<DateTime?>("ReceivedAt")
                         .HasColumnType("timestamp with time zone");

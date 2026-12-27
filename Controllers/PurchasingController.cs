@@ -48,6 +48,7 @@ public sealed class PurchasingController : Controller
     {
         var organizationId = await _organizationContext.RequireCurrentOrganizationIdAsync(cancellationToken);
         var settings = await _pricingService.GetOrCreateSettingsAsync(organizationId, cancellationToken);
+        ViewBag.CostSettings = settings;
 
         var candidates = await _dbContext.PurchaseCandidates
             .AsNoTracking()

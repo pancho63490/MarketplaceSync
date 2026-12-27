@@ -41,6 +41,7 @@ public sealed class TripsController : Controller
         public List<string> VariantOptions { get; init; } = new();
         public bool TrackingConfigured { get; init; }
         public bool HasApprovedList { get; init; }
+        public List<TripWarning> Warnings { get; init; } = new();
     }
 
     public sealed class ItemEditRow
@@ -108,6 +109,7 @@ public sealed class TripsController : Controller
                 .Where(p => p.OrganizationId == org && p.SupplyTripId == id && p.ArchivedAt == null)
                 .OrderByDescending(p => p.CreatedAt).ToListAsync(cancellationToken),
             VariantOptions = variants,
+            Warnings = await _trips.ReceiptWarningsAsync(org, trip, cancellationToken),
             TrackingConfigured = _packages.IsConfigured,
             HasApprovedList = await _context.PurchaseLists.AnyAsync(l => l.OrganizationId == org && l.Status == "approved", cancellationToken)
         });
@@ -157,12 +159,22 @@ public sealed class TripsController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Receive(int id, bool addToInventory, CancellationToken cancellationToken)
+    public async Task<IActionResult> Receive(int id, bool addToInventory, bool confirmed, int[]? skip, CancellationToken cancellationToken)
     {
         var org = await _organizationContext.RequireCurrentOrganizationIdAsync(cancellationToken);
-        var (ok, message) = await _trips.ReceiveAsync(org, id, addToInventory, cancellationToken);
+        var (ok, message) = await _trips.ReceiveAsync(org, id, addToInventory, confirmed, skip, cancellationToken);
         TempData[ok ? "Success" : "Error"] = message;
         return RedirectToAction(nameof(Details), new { id });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> LinkSku(int id, int itemId, string? sku, CancellationToken cancellationToken)
+    {
+        var org = await _organizationContext.RequireCurrentOrganizationIdAsync(cancellationToken);
+        var (ok, message) = await _trips.LinkSkuAsync(org, id, itemId, sku, cancellationToken);
+        TempData[ok ? "Success" : "Error"] = message;
+        return RedirectToAction(nameof(Details), null, new { id }, "recibir");
     }
 
     // ── Paquetes ──

@@ -124,22 +124,22 @@ public sealed class FinanceReportService
         // ── Compras en EE.UU. ──
         var candidates = await _context.PurchaseCandidates.AsNoTracking()
             .Where(c => c.OrganizationId == org && c.PurchasedAt >= from && c.PurchasedAt < to)
-            .Select(c => new { c.PurchasedAt, Title = c.SourceTitle ?? c.MarketName, c.PurchasedQuantity, c.PurchasedUnitCostUsd, c.SourcePriceUsd })
+            .Select(c => new { c.PurchasedAt, Title = c.SourceTitle ?? c.MarketName, c.PurchasedQuantity, c.PurchasedUnitCostUsd, c.SourcePriceUsd, c.PurchasedUsdToMxnRate })
             .ToListAsync(cancellationToken);
         var purchases = candidates.Select(c =>
         {
             var unit = c.PurchasedUnitCostUsd ?? c.SourcePriceUsd;
             var qty = c.PurchasedQuantity ?? 0;
             return new PurchaseLine(c.PurchasedAt!.Value.AddHours(-7), c.Title ?? "(sin título)", qty, unit,
-                unit * qty, unit * qty * settings.UsdToMxnRate, "Producto nuevo");
+                unit * qty, unit * qty * (c.PurchasedUsdToMxnRate ?? settings.UsdToMxnRate), "Producto nuevo");
         }).ToList();
         var restock = await _context.PurchaseListItems.AsNoTracking()
             .Where(i => i.Kind == "restock" && i.PurchaseList.OrganizationId == org &&
                         i.PurchaseList.ApprovedAt >= from && i.PurchaseList.ApprovedAt < to)
-            .Select(i => new { i.PurchaseList.ApprovedAt, i.Title, i.Quantity, i.UnitCostUsd })
+            .Select(i => new { i.PurchaseList.ApprovedAt, i.PurchaseList.UsdToMxnRate, i.Title, i.Quantity, i.UnitCostUsd })
             .ToListAsync(cancellationToken);
         purchases.AddRange(restock.Select(i => new PurchaseLine(i.ApprovedAt!.Value.AddHours(-7), i.Title, i.Quantity, i.UnitCostUsd,
-            i.UnitCostUsd * i.Quantity, i.UnitCostUsd * i.Quantity * settings.UsdToMxnRate, "Resurtido")));
+            i.UnitCostUsd * i.Quantity, i.UnitCostUsd * i.Quantity * (i.UsdToMxnRate ?? settings.UsdToMxnRate), "Resurtido")));
 
         var lastDay = new DateOnly(year, month, DateTime.DaysInMonth(year, month));
         var adsSpend = await _services.GetRequiredService<MarketplaceSync.Services.MercadoLibre.AdsService>()

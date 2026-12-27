@@ -30,6 +30,8 @@ services:
       ASPNETCORE_URLS: http://+:10000
       ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
       ConnectionStrings__DefaultConnection: Host=database;Database=marketplacesync;Username=postgres;Password=${POSTGRES_PASSWORD}
+      # Cifra en la base la sesión de Mercado Libre y el bot de Telegram. La crea instalar.sh.
+      Security__EncryptionKey: ${CLAVE_CIFRADO:-}
       App__PublicUrl: https://${DOMINIO:?Falta DOMINIO en .env}
       MercadoLibre__RedirectUri: https://${DOMINIO}/MercadoLibre/Callback
     ports:

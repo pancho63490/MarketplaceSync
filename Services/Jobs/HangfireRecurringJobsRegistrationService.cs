@@ -130,6 +130,9 @@ public sealed class HangfireRecurringJobsRegistrationService : BackgroundService
                     job => job.MonitorSourcePricesAndStock(),
                     "0 */4 * * *");
 
+                // Al arrancar se lee el dólar de una vez: no se espera al siguiente horario con uno viejo o de ejemplo.
+                _recurringJobManager.Trigger("update-exchange-rate");
+
                 _logger.LogInformation("Hangfire recurring jobs registered.");
                 return;
             }

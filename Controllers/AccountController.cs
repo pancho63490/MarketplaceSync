@@ -53,7 +53,7 @@ namespace MarketplaceSync.Web.Controllers
                 model.Email,
                 model.Password,
                 model.RememberMe,
-                lockoutOnFailure: false
+                lockoutOnFailure: true
             );
 
             if (result.Succeeded)
@@ -62,6 +62,13 @@ namespace MarketplaceSync.Web.Controllers
                     return Redirect(model.ReturnUrl);
 
                 return RedirectToAction("Index", "Home");
+            }
+
+            if (result.IsLockedOut)
+            {
+                _logger.LogWarning("Login locked after repeated failures.");
+                ModelState.AddModelError("", "Demasiados intentos fallidos. Espera 15 minutos y vuelve a intentar, o recupera tu contraseña.");
+                return View(model);
             }
 
             ModelState.AddModelError("", "Correo o contraseña incorrectos.");

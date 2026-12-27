@@ -166,6 +166,17 @@ public sealed class OrdersController : Controller
         });
     }
 
+    /// <summary>El costo del producto estaba mal: vuelve a fijar el de esta venta con el actual.</summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> RefreshCost(int id, [FromServices] MarketplaceSync.Services.Automation.OrderProfitService profits, CancellationToken cancellationToken)
+    {
+        var org = await _organizationContext.RequireCurrentOrganizationIdAsync(cancellationToken);
+        var ok = await profits.RefreshCostAsync(org, id, cancellationToken);
+        TempData[ok ? "Success" : "Error"] = ok ? "Costo y ganancia de esta venta actualizados." : "Primero captura el costo de todos los productos de esta venta.";
+        return RedirectToAction(nameof(Details), new { id });
+    }
+
     [HttpGet]
     public async Task<IActionResult> Details(int id, CancellationToken cancellationToken)
     {

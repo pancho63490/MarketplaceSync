@@ -17,6 +17,13 @@ public sealed record TripLineCost(
     public decimal DifferencePercent => EstimatedUnitMxn > 0 ? Math.Round((RealUnitMxn - EstimatedUnitMxn) / EstimatedUnitMxn * 100m, 1) : 0;
 }
 
+/// <summary>Algo que revisar antes de recibir un viaje.</summary>
+public sealed record TripWarning(int ItemId, string Kind, string Text)
+{
+    public const string NoSku = "sin-sku";
+    public const string Duplicate = "repetida";
+}
+
 public sealed class TripBreakdown
 {
     public required SupplyTrip Trip { get; init; }
@@ -185,6 +192,9 @@ public sealed class SupplyTripService
             trip.Items.Add(new SupplyTripItem
             {
                 ProductVariantId = item.ProductVariantId,
+                ProductId = item.ProductVariantId is null && item.CandidateId is { } candidateId
+                    ? await _context.PurchaseCandidates.Where(c => c.Id == candidateId && c.OrganizationId == org).Select(c => c.ProductId).FirstOrDefaultAsync(cancellationToken)
+                    : null,
                 Description = item.Title,
                 Quantity = item.Quantity,
                 UnitCostUsd = item.UnitCostUsd ?? 0,
@@ -263,33 +273,127 @@ public sealed class SupplyTripService
         return new TripBreakdown { Trip = trip, Lines = result, SettingsPercent = settings.ImportFeePercent };
     }
 
-    /// <summary>Recibe el viaje en Juárez: guarda el costo real por pieza y (si se pide) suma las piezas al inventario.</summary>
-    public async Task<(bool Ok, string Message)> ReceiveAsync(Guid org, int tripId, bool addToInventory, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Qué hay que revisar antes de sumar el viaje al inventario: piezas sin SKU (no se sumarían) y piezas que
+    /// parecen ya recibidas por otro lado (se sumarían dos veces).
+    /// </summary>
+    public async Task<List<TripWarning>> ReceiptWarningsAsync(Guid org, SupplyTrip trip, CancellationToken cancellationToken = default)
+    {
+        var warnings = new List<TripWarning>();
+        if (trip.Status == SupplyTripStatus.Received) return warnings;
+        var variants = await ResolveVariantsAsync(org, trip, cancellationToken);
+        var listReceived = trip.PurchaseListId is { } listId &&
+            await _context.PurchaseLists.AnyAsync(l => l.Id == listId && l.OrganizationId == org && l.Status == "received", cancellationToken);
+        var listVariants = listReceived
+            ? await _context.PurchaseListItems.Where(i => i.PurchaseListId == trip.PurchaseListId).Select(i => i.ProductVariantId).ToListAsync(cancellationToken)
+            : new List<int?>();
+        var products = variants.Values.Select(v => v.ProductId).Distinct().ToList();
+        var since = trip.CreatedAt.AddDays(-14);
+        var received = await _context.PurchaseCandidates.AsNoTracking()
+            .Where(c => c.OrganizationId == org && c.Status == PurchaseCandidateStatus.Received && c.ReceivedAt >= since &&
+                        c.ProductId != null && products.Contains(c.ProductId.Value))
+            .Select(c => new { c.ProductId, c.ReceivedAt }).ToListAsync(cancellationToken);
+
+        foreach (var item in trip.Items.OrderBy(i => i.Id))
+        {
+            var name = Short(item.Description, 60);
+            if (!variants.TryGetValue(item.Id, out var variant))
+                warnings.Add(new(item.Id, TripWarning.NoSku, $"«{name}» no tiene SKU: sus {item.Quantity} piezas no se sumarían al inventario."));
+            else if (listVariants.Contains(variant.Id))
+                warnings.Add(new(item.Id, TripWarning.Duplicate, $"«{name}» ya se sumó cuando recibiste la compra semanal."));
+            else if (received.FirstOrDefault(c => c.ProductId == variant.ProductId) is { } before)
+                warnings.Add(new(item.Id, TripWarning.Duplicate, $"«{name}» ya se recibió en Qué comprar el {before.ReceivedAt!.Value.AddHours(-7).ToString("d 'de' MMMM", Mx)}."));
+        }
+        return warnings;
+    }
+
+    /// <summary>El SKU de cada renglón: el que tiene ligado o el único activo de su producto.</summary>
+    private async Task<Dictionary<int, ProductVariant>> ResolveVariantsAsync(Guid org, SupplyTrip trip, CancellationToken cancellationToken)
+    {
+        var ids = trip.Items.Where(i => i.ProductVariantId != null).Select(i => i.ProductVariantId!.Value).ToList();
+        var productIds = trip.Items.Where(i => i.ProductVariantId == null && i.ProductId != null).Select(i => i.ProductId!.Value).ToList();
+        var found = await _context.ProductVariants
+            .Where(v => v.OrganizationId == org && (ids.Contains(v.Id) || (v.IsActive && productIds.Contains(v.ProductId))))
+            .ToListAsync(cancellationToken);
+        var result = new Dictionary<int, ProductVariant>();
+        foreach (var item in trip.Items)
+        {
+            var options = item.ProductVariantId is { } id ? found.Where(v => v.Id == id).ToList()
+                : item.ProductId is { } product ? found.Where(v => v.ProductId == product && v.IsActive).ToList()
+                : new List<ProductVariant>();
+            if (options.Count == 1) result[item.Id] = options[0];
+        }
+        return result;
+    }
+
+    /// <summary>Liga un renglón a un SKU de la app para que sus piezas y su costo no se pierdan.</summary>
+    public async Task<(bool Ok, string Message)> LinkSkuAsync(Guid org, int tripId, int itemId, string? sku, CancellationToken cancellationToken = default)
+    {
+        var trip = await LoadAsync(org, tripId, cancellationToken);
+        var item = trip?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (trip is null || item is null) return (false, "No encontré esa pieza.");
+        if (trip.Status == SupplyTripStatus.Received) return (false, "Ese viaje ya se recibió.");
+        var code = (sku ?? string.Empty).Split(" · ", 2)[0].Trim();
+        var variant = await _context.ProductVariants.FirstOrDefaultAsync(v => v.OrganizationId == org && v.IsActive && v.Sku == code, cancellationToken);
+        if (variant is null) return (false, $"No existe un SKU activo «{Short(code, 40)}». Créalo en Productos → Variantes y vuelve a intentar.");
+        item.ProductVariantId = variant.Id;
+        await _context.SaveChangesAsync(cancellationToken);
+        return (true, $"Listo: «{Short(item.Description, 40)}» sumará al SKU {variant.Sku}.");
+    }
+
+    /// <summary>
+    /// Recibe el viaje en Juárez: guarda el costo real por pieza y (si se pide) suma las piezas al inventario. Con advertencias pendientes no hace nada hasta que el vendedor las confirme.
+    /// <paramref name="skipItems"/>: renglones que ya están en el inventario (solo se les guarda el costo real).
+    /// </summary>
+    public async Task<(bool Ok, string Message)> ReceiveAsync(Guid org, int tripId, bool addToInventory,
+        bool confirmed = false, IReadOnlyCollection<int>? skipItems = null, CancellationToken cancellationToken = default)
     {
         var trip = await LoadAsync(org, tripId, cancellationToken);
         if (trip is null) return (false, "No encontré ese viaje.");
         if (trip.Status == SupplyTripStatus.Received) return (false, "Ese viaje ya estaba recibido.");
         if (trip.Items.Count == 0) return (false, "El viaje no tiene piezas.");
         if (trip.Items.Any(i => i.UnitCostUsd <= 0)) return (false, "Falta el precio en dólares de alguna pieza.");
+        if (addToInventory && !confirmed)
+        {
+            var warnings = await ReceiptWarningsAsync(org, trip, cancellationToken);
+            if (warnings.Count > 0)
+                return (false, "No recibí el viaje todavía. Revisa esto primero: " + string.Join(" ", warnings.Take(3).Select(w => w.Text)));
+        }
+
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        // Dos clics o dos pestañas: solo uno puede recibirlo.
+        var now = DateTime.UtcNow;
+        var claimed = await _context.SupplyTrips
+            .Where(t => t.Id == trip.Id && t.OrganizationId == org && t.Status == SupplyTripStatus.Planning)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.Status, SupplyTripStatus.Received).SetProperty(t => t.ReceivedAt, now), cancellationToken);
+        if (claimed == 0) return (false, "Ese viaje ya estaba recibido.");
+        trip.Status = SupplyTripStatus.Received;
+        trip.ReceivedAt = now;
+
+        var variants = await ResolveVariantsAsync(org, trip, cancellationToken);
+        if (addToInventory)
+            foreach (var item in trip.Items)
+                if (variants.TryGetValue(item.Id, out var linked))
+                    item.ProductVariantId = linked.Id;
 
         var products = await ApplyRealCostsAsync(org, trip, cancellationToken);
         var pieces = 0;
+        var left = 0;
         if (addToInventory)
         {
-            // Piezas que llegaron por link sin SKU: si su producto ya tiene un solo SKU, se suman a ese.
-            foreach (var item in trip.Items.Where(i => i.ProductVariantId == null && i.ProductId != null))
+            // Se bloquean los SKU mientras se suman: una venta al mismo tiempo no pisa las piezas recibidas.
+            var lockIds = variants.Values.Select(v => v.Id).Distinct().OrderBy(id => id).ToArray();
+            if (lockIds.Length > 0)
+                await _context.Database.ExecuteSqlInterpolatedAsync($"""SELECT 1 FROM "ProductVariants" WHERE "Id" = ANY({lockIds}) ORDER BY "Id" FOR UPDATE""", cancellationToken);
+            foreach (var variant in variants.Values.DistinctBy(v => v.Id))
+                await _context.Entry(variant).ReloadAsync(cancellationToken);
+
+            foreach (var item in trip.Items.OrderBy(i => i.Id))
             {
-                var ids = await _context.ProductVariants.AsNoTracking()
-                    .Where(v => v.OrganizationId == org && v.ProductId == item.ProductId && v.IsActive)
-                    .Select(v => v.Id).Take(2).ToListAsync(cancellationToken);
-                if (ids.Count == 1) item.ProductVariantId = ids[0];
-            }
-            foreach (var item in trip.Items.Where(i => i.ProductVariantId != null))
-            {
-                var variant = await _context.ProductVariants.FirstOrDefaultAsync(v => v.Id == item.ProductVariantId && v.OrganizationId == org, cancellationToken);
-                if (variant is null) continue;
+                if (skipItems?.Contains(item.Id) == true) continue;
+                if (!variants.TryGetValue(item.Id, out var variant)) { left += item.Quantity; continue; }
                 variant.Stock += item.Quantity;
-                variant.UpdatedAt = DateTime.UtcNow;
+                variant.UpdatedAt = now;
                 pieces += item.Quantity;
                 _context.InventoryMovements.Add(new InventoryMovement
                 {
@@ -298,33 +402,68 @@ public sealed class SupplyTripService
                     Type = "PurchaseReceipt",
                     QuantityDelta = item.Quantity,
                     StockAfter = variant.Stock,
+                    ReferenceKey = $"trip:{trip.Id}:{item.Id}",
                     Notes = $"{trip.Name} (costo real {item.RealUnitCostMxn?.ToString("C2", Mx)} c/u)",
-                    CreatedAt = DateTime.UtcNow
+                    CreatedAt = now
                 });
                 products.Add(variant.ProductId);
+                await TakeFromRadarAsync(org, trip, variant.ProductId, item.Quantity, cancellationToken);
             }
         }
 
-        trip.Status = SupplyTripStatus.Received;
-        trip.ReceivedAt = DateTime.UtcNow;
         if (trip.PurchaseListId is { } listId)
         {
             var list = await _context.PurchaseLists.FirstOrDefaultAsync(l => l.Id == listId && l.OrganizationId == org, cancellationToken);
             if (list is { Status: "approved" })
             {
                 list.Status = "received";
-                list.ReceivedAt = DateTime.UtcNow;
+                list.ReceivedAt = now;
             }
         }
         await _context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         if (products.Count > 0)
             _stockSync.RequestPush(products);
 
         var breakdown = await BreakdownAsync(org, trip, cancellationToken);
         return (true, $"Viaje recibido: costo real {breakdown.TotalMxn.ToString("C0", Mx)} por {breakdown.Pieces} piezas" +
-                      (addToInventory && pieces > 0 ? $"; sumé {pieces} al inventario." : ".") +
+                      (addToInventory ? $"; sumé {pieces} al inventario." : ".") +
+                      (left > 0 ? $" {left} piezas sin SKU no se sumaron: ajústalas en Inventario." : "") +
                       $" Los gastos del viaje fueron {breakdown.RealCrossingPercent.ToString("0.#", Mx)}% de la mercancía (en Costos de cruce tienes {breakdown.SettingsPercent.ToString("0.#", Mx)}%).");
     }
+
+    /// <summary>Lo que llegó en el viaje deja de estar «En camino» en Qué comprar, para no recibirlo otra vez ahí.</summary>
+    private async Task TakeFromRadarAsync(Guid org, SupplyTrip trip, int productId, int quantity, CancellationToken cancellationToken)
+    {
+        var waiting = await _context.PurchaseCandidates
+            .Where(c => c.OrganizationId == org && c.ProductId == productId && c.Status == PurchaseCandidateStatus.Purchased)
+            .OrderBy(c => c.PurchasedAt).ToListAsync(cancellationToken);
+        foreach (var candidate in waiting)
+        {
+            if (quantity <= 0) break;
+            var pending = candidate.PurchasedQuantity ?? 0;
+            var taken = Math.Min(pending, quantity);
+            quantity -= taken;
+            if (taken < pending)
+            {
+                candidate.PurchasedQuantity = pending - taken;
+            }
+            else
+            {
+                candidate.Status = PurchaseCandidateStatus.Received;
+                candidate.ReceivedAt = trip.ReceivedAt;
+            }
+            candidate.UpdatedAt = DateTime.UtcNow;
+        }
+    }
+
+    /// <summary>Viaje abierto que ya trae este producto (ahí se debe recibir, para repartir los gastos).</summary>
+    public static Task<string?> OpenTripWithAsync(AppDbContext context, Guid org, int productId, CancellationToken cancellationToken = default) =>
+        context.SupplyTripItems.AsNoTracking()
+            .Where(i => i.SupplyTrip.OrganizationId == org && i.SupplyTrip.Status == SupplyTripStatus.Planning &&
+                        (i.ProductId == productId || context.ProductVariants.Any(v => v.Id == i.ProductVariantId && v.ProductId == productId)))
+            .Select(i => i.SupplyTrip.Name)
+            .FirstOrDefaultAsync(cancellationToken)!;
 
     /// <summary>Guarda el costo real en cada renglón y en su producto. Regresa los productos tocados.</summary>
     private async Task<HashSet<int>> ApplyRealCostsAsync(Guid org, SupplyTrip trip, CancellationToken cancellationToken)

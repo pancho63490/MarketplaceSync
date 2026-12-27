@@ -38,6 +38,11 @@ public class CrossBorderSettings
     [MaxLength(60)]
     public string? ExchangeRateSource { get; set; }
 
+    /// <summary>El tipo de cambio automático nunca se leyó o lleva más de dos días sin actualizarse.</summary>
+    [NotMapped]
+    public bool ExchangeRateIsStale =>
+        AutoExchangeRate && (ExchangeRateUpdatedAt is not { } at || DateTime.UtcNow - at > TimeSpan.FromHours(48));
+
     /// <summary>
     /// Porcentaje estimado de cruce e importación (arancel + DTA + IVA fronterizo o comisión de comercializadora).
     /// Ejemplo: 15.00 para 15%.
@@ -93,13 +98,13 @@ public class CrossBorderSettings
     public int AutoPrepareWeekly { get; set; } = 10;
 
     /// <summary>Al marcar una compra como recibida, publicar el producto si ya está completo.</summary>
-    public bool PublishOnReceipt { get; set; } = true;
+    public bool PublishOnReceipt { get; set; } = false;
 
     /// <summary>
     /// El agente de importación revisa cada día los candidatos del Radar con IA (que coincida la pieza,
     /// que no esté repetida, que el margen aguante) e importa los que valen la pena, hasta AutoPrepareWeekly por semana.
     /// </summary>
-    public bool ImportAgentEnabled { get; set; } = true;
+    public bool ImportAgentEnabled { get; set; } = false;
 
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

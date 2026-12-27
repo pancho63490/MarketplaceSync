@@ -12,7 +12,8 @@ public sealed class NotificationSettings
     public Guid OrganizationId { get; set; }
     public Organization Organization { get; set; } = null!;
 
-    [MaxLength(200)]
+    // Se guarda cifrado (SecretCipher), por eso ocupa más que el token.
+    [MaxLength(500)]
     public string? TelegramBotToken { get; set; }
 
     [MaxLength(100)]

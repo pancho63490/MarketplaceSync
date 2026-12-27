@@ -102,7 +102,7 @@ public sealed class ExchangeRateService
             var client = _httpClientFactory.CreateClient();
             client.Timeout = TimeSpan.FromSeconds(10);
             using var response = await client.GetAsync(
-                $"{Base("Frankfurter:BaseUrl", "https://api.frankfurter.app")}/latest?from=USD&to=MXN", cancellationToken);
+                $"{Base("Frankfurter:BaseUrl", "https://api.frankfurter.dev/v1")}/latest?base=USD&symbols=MXN", cancellationToken);
             var content = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
             {

@@ -12,6 +12,7 @@
         <p>Tus reglas para saber cuánto te cuesta cada pieza puesta en Juárez y a qué precio venderla sin perder.</p>
     </div>
 </header>
+<partial name="_ExchangeRateWarning" model="Model" />
 
 <div class="cb-grid">
     <form asp-action="Save" method="post" class="cb-form">
@@ -180,7 +181,7 @@
                     <div><dt>Pieza en pesos</dt><dd id="simProductCostMxn">@M(sample?.ProductCostMxn, "$700.00")</dd></div>
                     <div><dt>Impuestos o comercializadora</dt><dd id="simImportTaxesMxn">+@M(sample?.ImportTaxesMxn, "$105.00")</dd></div>
                     <div class="cb-subtotal"><dt>Te cuesta en Juárez</dt><dd id="simLandedCostMxn">@M(sample?.LandedCostJuarezMxn, "$805.00")</dd></div>
-                    <div><dt>Envío</dt><dd id="simShippingMxn">+@M(sample?.EstimatedShippingMxn, "$122.50")</dd></div>
+                    <div><dt>Envío o cargo fijo</dt><dd id="simShippingMxn">+@M(sample?.EstimatedShippingMxn, "$122.50")</dd></div>
                     <div><dt>Comisión (<span id="simMeliFeePct">@(sample?.MarketplaceFeePercent.ToString("0.#", mx) ?? "14.5")</span>%)</dt><dd id="simMarketplaceFeeMxn">−@M(sample?.MarketplaceFeeMxn, "$217.50")</dd></div>
                     <div><dt>Retención (<span id="simTaxPct">@(sample?.TaxWithholdingPercent.ToString("0.#", mx) ?? "9")</span>%)</dt><dd id="simTaxMxn">−@M(sample?.TaxWithholdingMxn, "$135.00")</dd></div>
                 </dl>

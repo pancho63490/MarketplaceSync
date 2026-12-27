@@ -56,6 +56,9 @@ public sealed class PurchaseCandidate
     public int? PurchasedQuantity { get; set; }
     public decimal? PurchasedUnitCostUsd { get; set; }
     /// <summary>Cuándo la app lo dejó preparado (producto con título, atributos y precio) antes de comprarlo.</summary>
+    /// <summary>Tipo de cambio del día en que se registró la compra.</summary>
+    public decimal? PurchasedUsdToMxnRate { get; set; }
+
     public DateTime? PreparedAt { get; set; }
 
     public DateTime? PurchasedAt { get; set; }

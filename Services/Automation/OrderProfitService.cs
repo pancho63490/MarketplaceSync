@@ -10,7 +10,7 @@ namespace MarketplaceSync.Services.Automation;
 /// <summary>
 /// Ganancia de cada venta pagada: cobrado − comisión real (sale_fee del pedido) − envío real que pagó el vendedor
 /// (GET /shipments/{id}/costs) − retención de ISR e IVA (tasa de Costos de cruce: con o sin RFC) − costo puesto en Juárez.
-/// Se recalcula unos días mientras Mercado Libre ajusta el envío; luego queda fija.
+/// El envío y la retención se ajustan unos días; el costo del producto queda fijo desde el primer cálculo.
 /// </summary>
 public sealed class OrderProfitService
 {
@@ -49,9 +49,15 @@ public sealed class OrderProfitService
         var recalcBefore = now.AddHours(-12);
         var orders = await _context.SalesOrders
             .Include(o => o.Items)
-            .Where(o => o.OrganizationId == org && o.Status == "paid" && o.DateCreated >= now.AddDays(-90) &&
+            .Where(o => o.OrganizationId == org && o.Status == "paid" &&
                         (o.ProfitComputedAt == null ||
-                         (o.DateCreated >= now - Settle && o.ProfitComputedAt < recalcBefore)))
+                         (o.DateCreated >= now - Settle && o.ProfitComputedAt < recalcBefore) ||
+                         // Se vendió sin costo y ya se capturó el de todas sus piezas.
+                         (o.ProductCostMxn == null && o.Items.Any() && o.Items.All(i => _context.MarketplacePublications.Any(p =>
+                             p.Product.OrganizationId == org && p.ExternalItemId == i.ExternalItemId &&
+                             (p.Product.RealLandedCostMxn > 0 ||
+                              (p.Product.SourcePrice > 0 && p.Product.SourceMarketplace != "MercadoLibre" &&
+                               p.Product.SourceMarketplace != "MercadoLibreInsights")))))))
             .OrderByDescending(o => o.DateCreated)
             .Take(BatchSize)
             .ToListAsync(cancellationToken);
@@ -68,7 +74,9 @@ public sealed class OrderProfitService
             .ToListAsync(cancellationToken));
 
         var settings = await _pricing.GetOrCreateSettingsAsync(org, cancellationToken);
-        var landed = await LandedCostsAsync(org, orders.SelectMany(o => o.Items).ToList(), settings, cancellationToken);
+        var items = orders.SelectMany(o => o.Items).ToList();
+        var landed = await LandedCostsAsync(org, items, settings, cancellationToken);
+        var real = await RealCostItemsAsync(org, items, cancellationToken);
         var tokens = new Dictionary<int, string?>();
 
         foreach (var group in orders.GroupBy(o => (o.MarketplaceAccountId, Shipment: string.IsNullOrWhiteSpace(o.ShippingId) ? "order:" + o.Id : o.ShippingId!)))
@@ -85,7 +93,7 @@ public sealed class OrderProfitService
             if (token is not null && !string.IsNullOrWhiteSpace(order.ShippingId))
                 shipping = await SellerShippingCostAsync(token, order.ShippingId!, cancellationToken);
 
-            ComputeShipment(group.OrderBy(o => o.Id).ToList(), landed, settings, shipping);
+            ComputeShipment(group.OrderBy(o => o.Id).ToList(), landed, settings, shipping, real);
         }
 
         await _context.SaveChangesAsync(cancellationToken);
@@ -97,7 +105,8 @@ public sealed class OrderProfitService
         IReadOnlyList<SalesOrder> orders,
         IReadOnlyDictionary<string, decimal?> landedByItem,
         MarketplaceSync.Web.Models.CrossBorder.CrossBorderSettings settings,
-        decimal? realShipping)
+        decimal? realShipping,
+        IReadOnlySet<string>? realCostItems = null)
     {
         // Sin dato de Mercado Libre se estima un solo envío, si alguna de las ventas lo lleva.
         var total = realShipping ?? orders.Max(o => EstimatedShipping(o, settings));
@@ -108,7 +117,7 @@ public sealed class OrderProfitService
             var share = i == orders.Count - 1 ? left
                 : Math.Round(charged > 0 ? total * orders[i].TotalAmount / charged : total / orders.Count, 2);
             left -= share;
-            Compute(orders[i], landedByItem, settings, share, realShipping.HasValue);
+            Compute(orders[i], landedByItem, settings, share, realShipping.HasValue, realCostItems);
         }
     }
 
@@ -121,7 +130,8 @@ public sealed class OrderProfitService
         IReadOnlyDictionary<string, decimal?> landedByItem,
         MarketplaceSync.Web.Models.CrossBorder.CrossBorderSettings settings,
         decimal shipping,
-        bool shippingIsReal)
+        bool shippingIsReal,
+        IReadOnlySet<string>? realCostItems)
     {
         var fees = order.Items.Sum(i => (i.SaleFee ?? 0) * i.Quantity);
         var tax = Math.Round(order.TotalAmount * settings.PlatformTaxWithholdingPercent / 100m, 2);
@@ -137,8 +147,14 @@ public sealed class OrderProfitService
         order.SellerShippingCostMxn = shipping;
         order.ShippingCostIsReal = shippingIsReal;
         order.TaxWithheldMxn = tax;
-        order.ProductCostMxn = cost is null ? null : Math.Round(cost.Value, 2);
-        order.RealProfitMxn = cost is null ? null : Math.Round(order.TotalAmount - fees - shipping - tax - cost.Value, 2);
+        var costIsReal = cost is not null && realCostItems is not null && order.Items.All(i => realCostItems.Contains(i.ExternalItemId));
+        if (cost is not null && (order.ProductCostMxn is null || (costIsReal && order.ProductCostIsReal != true)))
+        {
+            order.ProductCostMxn = Math.Round(cost.Value, 2);
+            order.ProductCostIsReal = costIsReal;
+            order.CostUsdToMxnRate = settings.UsdToMxnRate;
+        }
+        order.RealProfitMxn = order.ProductCostMxn is { } known ? Math.Round(order.TotalAmount - fees - shipping - tax - known, 2) : null;
         order.ProfitComputedAt = DateTime.UtcNow;
     }
 
@@ -160,6 +176,31 @@ public sealed class OrderProfitService
                 : ProductCost.Landed(product.RealLandedCostMxn, product.SourcePrice, product.SourceCurrency, product.SourceMarketplace, settings, _pricing);
         }
         return result;
+    }
+
+    /// <summary>Publicaciones cuyo producto ya tiene el costo real de un viaje.</summary>
+    private async Task<HashSet<string>> RealCostItemsAsync(Guid org, List<SalesOrderItem> items, CancellationToken cancellationToken)
+    {
+        var ids = items.Select(i => i.ExternalItemId).Distinct().ToList();
+        return (await _context.MarketplacePublications.AsNoTracking()
+            .Where(p => p.Product.OrganizationId == org && p.ExternalItemId != null && ids.Contains(p.ExternalItemId) && p.Product.RealLandedCostMxn > 0)
+            .Select(p => p.ExternalItemId!).ToListAsync(cancellationToken)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>El vendedor corrigió el costo del producto: vuelve a fijar el de esta venta con el actual.</summary>
+    public async Task<bool> RefreshCostAsync(Guid org, int orderId, CancellationToken cancellationToken = default)
+    {
+        var order = await _context.SalesOrders.Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.Id == orderId && o.OrganizationId == org && o.Status == "paid", cancellationToken);
+        if (order is null || order.ProfitComputedAt is null) return false;
+        var settings = await _pricing.GetOrCreateSettingsAsync(org, cancellationToken);
+        var items = order.Items.ToList();
+        var landed = await LandedCostsAsync(org, items, settings, cancellationToken);
+        if (items.Any(i => landed.GetValueOrDefault(i.ExternalItemId) is null)) return false;
+        order.ProductCostMxn = null;
+        Compute(order, landed, settings, order.SellerShippingCostMxn ?? 0, order.ShippingCostIsReal == true, await RealCostItemsAsync(org, items, cancellationToken));
+        await _context.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     private async Task<decimal?> SellerShippingCostAsync(string token, string shipmentId, CancellationToken cancellationToken)

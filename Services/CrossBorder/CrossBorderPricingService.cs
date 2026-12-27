@@ -8,11 +8,19 @@ namespace MarketplaceSync.Services.CrossBorder;
 public sealed class CrossBorderPricingService : ICrossBorderPricingService
 {
     private readonly AppDbContext _dbContext;
+    private readonly ExchangeRateService? _exchangeRates;
 
-    public CrossBorderPricingService(AppDbContext dbContext)
+    public CrossBorderPricingService(AppDbContext dbContext, ExchangeRateService? exchangeRates = null)
     {
         _dbContext = dbContext;
+        _exchangeRates = exchangeRates;
     }
+
+    /// <summary>Desde este precio el envío gratis corre por cuenta del vendedor.</summary>
+    private const decimal FreeShippingFromMxn = 299m;
+
+    /// <summary>Cargo fijo aproximado de Mercado Libre abajo de ese precio.</summary>
+    private const decimal FixedFeeMxn = 25m;
 
     public async Task<CrossBorderSettings> GetOrCreateSettingsAsync(
         Guid organizationId,
@@ -40,7 +48,20 @@ public sealed class CrossBorderPricingService : ICrossBorderPricingService
         };
 
         _dbContext.CrossBorderSettings.Add(settings);
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation })
+        {
+            // Otra pantalla o tarea la creó en este mismo momento: se usa esa.
+            _dbContext.Entry(settings).State = EntityState.Detached;
+            return await _dbContext.CrossBorderSettings.SingleAsync(x => x.OrganizationId == organizationId, cancellationToken);
+        }
+
+        // Una cuenta nueva no debe calcular con el dólar de ejemplo hasta la siguiente actualización programada.
+        if (_exchangeRates is not null)
+            await _exchangeRates.UpdateAllAsync(organizationId, cancellationToken);
         return settings;
     }
 
@@ -98,42 +119,8 @@ public sealed class CrossBorderPricingService : ICrossBorderPricingService
         CrossBorderSettings settings,
         decimal? customMarketplaceFeePercent = null)
     {
-        const decimal freeShippingThresholdMxn = 299m;
-        const decimal fixedFeeBelowThresholdMxn = 25m;
-
-        var exchangeRate = settings.UsdToMxnRate > 0 ? settings.UsdToMxnRate : 20.0000m;
-        var productCostMxn = Math.Round(Math.Max(0m, sourcePriceUsd) * exchangeRate, 2);
-        var importFeeRate = Math.Max(0m, settings.ImportFeePercent / 100m);
-        var importTaxesMxn = Math.Round(
-            (productCostMxn * importFeeRate) + (settings.AdditionalHandlingFeeUsd * exchangeRate),
-            2);
-        var landedCostJuarezMxn = productCostMxn + importTaxesMxn;
-
-        var meliFeePercent = customMarketplaceFeePercent ?? settings.DefaultMarketplaceFeePercent;
-        var marketplaceFeeMxn = Math.Round(listingPriceMxn * (meliFeePercent / 100m), 2);
-        var taxWithholdingMxn = Math.Round(listingPriceMxn * (settings.PlatformTaxWithholdingPercent / 100m), 2);
-        var shippingOrFixedFeeMxn = listingPriceMxn >= freeShippingThresholdMxn
-            ? settings.EstimatedShippingMxn
-            : fixedFeeBelowThresholdMxn;
-
-        var netProfitMxn = Math.Round(
-            listingPriceMxn - landedCostJuarezMxn - shippingOrFixedFeeMxn - marketplaceFeeMxn - taxWithholdingMxn,
-            2);
-        var netMarginPercent = listingPriceMxn > 0
-            ? Math.Round((netProfitMxn / listingPriceMxn) * 100m, 2)
-            : 0m;
-
-        return new CrossBorderProfitEstimate(
-            sourcePriceUsd,
-            exchangeRate,
-            landedCostJuarezMxn,
-            listingPriceMxn,
-            shippingOrFixedFeeMxn,
-            marketplaceFeeMxn,
-            taxWithholdingMxn,
-            netProfitMxn,
-            netMarginPercent,
-            netProfitMxn >= settings.MinProfitAmountMxn);
+        var usd = Math.Max(0m, sourcePriceUsd);
+        return Estimate(LandedCostMxn(usd, "USD", settings), listingPriceMxn, settings, customMarketplaceFeePercent, null) with { SourcePriceUsd = sourcePriceUsd };
     }
 
     public KitSuggestion? SuggestKit(decimal landedCostMxn, decimal unitPriceMxn, CrossBorderSettings settings)
@@ -178,16 +165,14 @@ public sealed class CrossBorderPricingService : ICrossBorderPricingService
     /// </summary>
     public decimal SuggestPriceFromLandedCost(decimal landedCostMxn, CrossBorderSettings settings, decimal? feePercent = null)
     {
-        var target = Math.Max(
-            Math.Round(landedCostMxn * (Math.Max(0m, settings.TargetProfitMarginPercent) / 100m), 2),
-            settings.MinProfitAmountMxn);
+        var target = TargetProfit(landedCostMxn, settings);
         var deductionRate = Math.Clamp(
             ((feePercent ?? settings.DefaultMarketplaceFeePercent) + settings.PlatformTaxWithholdingPercent) / 100m,
             0.05m, 0.85m);
 
         var price = (landedCostMxn + settings.EstimatedShippingMxn + target) / (1m - deductionRate);
-        if (price < 299m)
-            price = (landedCostMxn + 25m + target) / (1m - deductionRate);
+        if (price < FreeShippingFromMxn)
+            price = (landedCostMxn + FixedFeeMxn + target) / (1m - deductionRate);
         return Math.Ceiling(price);
     }
 
@@ -195,17 +180,21 @@ public sealed class CrossBorderPricingService : ICrossBorderPricingService
         decimal landedCostMxn,
         decimal listingPriceMxn,
         CrossBorderSettings settings,
-        decimal? actualSaleFeeMxn = null)
-    {
-        const decimal freeShippingThresholdMxn = 299m;
-        const decimal fixedFeeBelowThresholdMxn = 25m;
-        var exchangeRate = settings.UsdToMxnRate > 0 ? settings.UsdToMxnRate : 20.0000m;
+        decimal? actualSaleFeeMxn = null) =>
+        Estimate(landedCostMxn, listingPriceMxn, settings, null, actualSaleFeeMxn);
 
-        // La comisión real (listing_prices) ya incluye el cargo fijo de productos baratos.
-        var marketplaceFeeMxn = actualSaleFeeMxn ?? Math.Round(listingPriceMxn * (settings.DefaultMarketplaceFeePercent / 100m), 2);
-        var shippingOrFixedFeeMxn = listingPriceMxn >= freeShippingThresholdMxn
-            ? settings.EstimatedShippingMxn
-            : actualSaleFeeMxn.HasValue ? 0m : fixedFeeBelowThresholdMxn;
+    /// <summary>
+    /// La única cuenta de ganancia a un precio dado. Desde $299 el vendedor paga el envío; abajo, Mercado Libre
+    /// cobra un cargo fijo (la comisión real de listing_prices ya lo trae incluido).
+    /// </summary>
+    private static CrossBorderProfitEstimate Estimate(
+        decimal landedCostMxn, decimal listingPriceMxn, CrossBorderSettings settings, decimal? feePercent, decimal? actualSaleFeeMxn)
+    {
+        var exchangeRate = Rate(settings);
+        var marketplaceFeeMxn = actualSaleFeeMxn ??
+            Math.Round(listingPriceMxn * ((feePercent ?? settings.DefaultMarketplaceFeePercent) / 100m), 2);
+        var shippingOrFixedFeeMxn = listingPriceMxn >= FreeShippingFromMxn ? settings.EstimatedShippingMxn
+            : actualSaleFeeMxn.HasValue ? 0m : FixedFeeMxn;
         var taxWithholdingMxn = Math.Round(listingPriceMxn * (settings.PlatformTaxWithholdingPercent / 100m), 2);
 
         var netProfitMxn = Math.Round(
@@ -214,81 +203,35 @@ public sealed class CrossBorderPricingService : ICrossBorderPricingService
 
         return new CrossBorderProfitEstimate(
             exchangeRate > 0 ? Math.Round(landedCostMxn / exchangeRate, 2) : 0m,
-            exchangeRate,
-            landedCostMxn,
-            listingPriceMxn,
-            shippingOrFixedFeeMxn,
-            marketplaceFeeMxn,
-            taxWithholdingMxn,
-            netProfitMxn,
-            netMarginPercent,
-            netProfitMxn >= settings.MinProfitAmountMxn);
+            exchangeRate, landedCostMxn, listingPriceMxn, shippingOrFixedFeeMxn, marketplaceFeeMxn,
+            taxWithholdingMxn, netProfitMxn, netMarginPercent, netProfitMxn >= settings.MinProfitAmountMxn);
     }
 
-    private static CrossBorderPricingBreakdown CalculateInternal(
+    private static decimal Rate(CrossBorderSettings settings) => settings.UsdToMxnRate > 0 ? settings.UsdToMxnRate : 20.0000m;
+
+    private CrossBorderPricingBreakdown CalculateInternal(
         decimal sourcePriceUsd,
         decimal exchangeRate,
         decimal productCostMxn,
         CrossBorderSettings settings,
         decimal? customMarketplaceFeePercent)
     {
-        var importFeeRate = Math.Max(0m, settings.ImportFeePercent / 100m);
         var importTaxesMxn = Math.Round(
-            (productCostMxn * importFeeRate) + (settings.AdditionalHandlingFeeUsd * exchangeRate),
-            2);
-        var landedCostJuarezMxn = productCostMxn + importTaxesMxn;
-
-        var targetMarginAmount = Math.Round(
-            landedCostJuarezMxn * (Math.Max(0m, settings.TargetProfitMarginPercent) / 100m),
-            2);
-        var targetNetProfitMxn = Math.Max(targetMarginAmount, settings.MinProfitAmountMxn);
-
-        var meliFeePercent = customMarketplaceFeePercent ?? settings.DefaultMarketplaceFeePercent;
-        var taxWithholdingPercent = settings.PlatformTaxWithholdingPercent;
-        var totalDeductionPercent = meliFeePercent + taxWithholdingPercent;
-        var deductionRate = Math.Clamp(totalDeductionPercent / 100m, 0.05m, 0.85m);
-
-        var shippingMxn = settings.EstimatedShippingMxn;
-        var rawPrice = (landedCostJuarezMxn + shippingMxn + targetNetProfitMxn) / (1m - deductionRate);
-
-        // Si el precio calculado queda abajo de 299 MXN, en MeLi el envío lo paga el comprador,
-        // pero MeLi aplica un cargo fijo de aprox $25 MXN.
-        if (rawPrice < 299m)
-        {
-            const decimal fixedFeeBelowThreshold = 25m;
-            rawPrice = (landedCostJuarezMxn + fixedFeeBelowThreshold + targetNetProfitMxn) / (1m - deductionRate);
-            shippingMxn = 0m;
-        }
-
-        var suggestedListingPriceMxn = Math.Ceiling(rawPrice);
-        var marketplaceFeeMxn = Math.Round(suggestedListingPriceMxn * (meliFeePercent / 100m), 2);
-        var taxWithholdingMxn = Math.Round(suggestedListingPriceMxn * (taxWithholdingPercent / 100m), 2);
-        var actualShipping = suggestedListingPriceMxn >= 299m ? shippingMxn : 0m;
-
-        var effectiveNetProfitMxn = Math.Round(
-            suggestedListingPriceMxn - landedCostJuarezMxn - actualShipping - marketplaceFeeMxn - taxWithholdingMxn,
-            2);
-        var effectiveMarginPercent = suggestedListingPriceMxn > 0
-            ? Math.Round((effectiveNetProfitMxn / suggestedListingPriceMxn) * 100m, 2)
-            : 0m;
-
-        var isProfitable = effectiveNetProfitMxn >= settings.MinProfitAmountMxn;
+            productCostMxn * Math.Max(0m, settings.ImportFeePercent / 100m) + settings.AdditionalHandlingFeeUsd * exchangeRate, 2);
+        var landed = productCostMxn + importTaxesMxn;
+        var feePercent = customMarketplaceFeePercent ?? settings.DefaultMarketplaceFeePercent;
+        var price = SuggestPriceFromLandedCost(landed, settings, feePercent);
+        var estimate = Estimate(landed, price, settings, feePercent, null);
 
         return new CrossBorderPricingBreakdown(
-            sourcePriceUsd,
-            exchangeRate,
-            productCostMxn,
-            importTaxesMxn,
-            landedCostJuarezMxn,
-            actualShipping,
-            targetNetProfitMxn,
-            meliFeePercent,
-            marketplaceFeeMxn,
-            taxWithholdingPercent,
-            taxWithholdingMxn,
-            suggestedListingPriceMxn,
-            effectiveNetProfitMxn,
-            effectiveMarginPercent,
-            isProfitable);
+            sourcePriceUsd, exchangeRate, productCostMxn, importTaxesMxn, landed,
+            estimate.ShippingOrFixedFeeMxn, TargetProfit(landed, settings),
+            feePercent, estimate.MarketplaceFeeMxn,
+            settings.PlatformTaxWithholdingPercent, estimate.TaxWithholdingMxn,
+            price, estimate.NetProfitMxn, estimate.NetMarginPercent, estimate.IsProfitable);
     }
+
+    private static decimal TargetProfit(decimal landedCostMxn, CrossBorderSettings settings) => Math.Max(
+        Math.Round(landedCostMxn * (Math.Max(0m, settings.TargetProfitMarginPercent) / 100m), 2),
+        settings.MinProfitAmountMxn);
 }

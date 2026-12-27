@@ -75,7 +75,13 @@ public sealed class PasswordRecoveryService : IHostedService
         {
             return IdentityResult.Failed(users.ErrorDescriber.InvalidToken());
         }
-        return await users.ResetPasswordAsync(user, decoded, newPassword);
+        var result = await users.ResetPasswordAsync(user, decoded, newPassword);
+        if (result.Succeeded)
+        {
+            await users.ResetAccessFailedCountAsync(user);
+            await users.SetLockoutEndDateAsync(user, null);
+        }
+        return result;
     }
 }
 

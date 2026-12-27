@@ -47,6 +47,7 @@
         </a>
     </div>
 </div>
+<partial name="_ExchangeRateWarning" model="ViewBag.CostSettings as MarketplaceSync.Web.Models.CrossBorder.CrossBorderSettings" />
 
 @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
 {

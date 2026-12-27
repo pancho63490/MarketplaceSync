@@ -118,6 +118,9 @@ public sealed class PurchaseList
     public DateTime? ApprovedAt { get; set; }
     public DateTime? ReceivedAt { get; set; }
 
+    /// <summary>Tipo de cambio del día en que se aprobó.</summary>
+    public decimal? UsdToMxnRate { get; set; }
+
     public List<PurchaseListItem> Items { get; set; } = new();
 }
 

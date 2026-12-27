@@ -1,0 +1,7 @@
+@model MarketplaceSync.Web.Models.CrossBorder.CrossBorderSettings
+@if (Model is { ExchangeRateIsStale: true })
+{
+    <div class="inv-banner mb-3" role="alert">@Html.Icon("triangle-alert")
+        <span><b>El dólar no está actualizado.</b> @(Model.ExchangeRateUpdatedAt is { } at ? $"Se leyó por última vez el {at.AddHours(-7).ToString("d 'de' MMMM", System.Globalization.CultureInfo.GetCultureInfo("es-MX"))}." : $"Se está usando {Model.UsdToMxnRate:0.00}, un valor de ejemplo.") Los precios y ganancias pueden estar mal. <a asp-controller="CrossBorder" asp-action="Index">Actualízalo en Costos de cruce</a>.</span>
+    </div>
+}

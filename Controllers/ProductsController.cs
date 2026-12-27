@@ -794,6 +794,7 @@ var product = await _context.Products
 
     // La calculadora arranca con lo que cobra Mercado Libre según Costos de cruce (retención y envío).
     var sellingSettings = await _crossBorderPricingService.GetOrCreateSettingsAsync(organizationId);
+    ViewBag.CostSettings = sellingSettings;
     model.TaxRate = sellingSettings.PlatformTaxWithholdingPercent;
     if (model.Price >= 299m)
         model.ShippingCost = sellingSettings.EstimatedShippingMxn;

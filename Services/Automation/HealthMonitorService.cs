@@ -127,6 +127,20 @@ public sealed class HealthMonitorService
         else if (invoicing?.CsdUploadedAt is not null)
             checks.Add(new("Facturación", true, facturama.IsSandbox ? "Lista (modo de pruebas)" : "Lista"));
 
+        // 4b) Dólar viejo o de ejemplo: los precios sugeridos y las ganancias salen mal.
+        var costs = await _context.CrossBorderSettings.AsNoTracking().FirstOrDefaultAsync(s => s.OrganizationId == org, cancellationToken);
+        if (costs is { ExchangeRateIsStale: true })
+            problems.Add(new("fx-stale", "El tipo de cambio no está actualizado",
+                costs.ExchangeRateUpdatedAt is { } updatedAt ? $"Es de hace {Hours(now - updatedAt)}: revisa los precios antes de publicar." : $"Se está usando {costs.UsdToMxnRate:0.00}, un valor de ejemplo.", "/CrossBorder"));
+        else if (costs is not null)
+            checks.Add(new("Tipo de cambio", true, $"{costs.UsdToMxnRate:0.00} por dólar"));
+
+        if (!MarketplaceSync.Services.Auth.SecretCipher.IsConfigured)
+            problems.Add(new("secrets-plain", "Los accesos guardados no están cifrados",
+                "Falta Security__EncryptionKey en las variables del servidor: la sesión de Mercado Libre se guarda sin cifrar.", null));
+        else
+            checks.Add(new("Accesos guardados", true, "Cifrados"));
+
         // 5) Trabajos en segundo plano que fallaron en 24 horas (Hangfire). Solo nombres, sin datos.
         try
         {
@@ -158,6 +172,8 @@ public sealed class HealthMonitorService
         "stock-unmatched" => "Las ventas ya se descuentan del inventario",
         "stock-push" => "Mercado Libre ya acepta el stock",
         "invoice-upload" => "Las facturas ya se subieron a Mercado Libre",
+        "fx-stale" => "El tipo de cambio ya está al día",
+        "secrets-plain" => "Los accesos ya se guardan cifrados",
         "ai-key" => "La IA ya está encendida",
         "facturama-key" => "Facturama ya está configurado",
         "jobs-failed" => "Las tareas automáticas ya no fallan",

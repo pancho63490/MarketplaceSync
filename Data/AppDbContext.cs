@@ -52,6 +52,7 @@ namespace MarketplaceSync.Web.Data
         public DbSet<MarketplaceSync.Web.Models.Invoicing.InvoicingSettings> InvoicingSettings { get; set; }
         public DbSet<MarketplaceSync.Web.Models.Invoicing.SalesInvoice> SalesInvoices { get; set; }
         public DbSet<MarketplaceSync.Web.Models.Marketplace.BulkEditImport> BulkEditImports { get; set; }
+        public DbSet<MarketplaceSync.Web.Models.Automation.JobRun> JobRuns { get; set; }
         public DbSet<MarketplaceSync.Web.Models.Purchasing.SupplyTrip> SupplyTrips { get; set; }
         public DbSet<MarketplaceSync.Web.Models.Purchasing.SupplyTripItem> SupplyTripItems { get; set; }
         public DbSet<MarketplaceSync.Web.Models.Purchasing.InboundPackage> InboundPackages { get; set; }
@@ -193,8 +194,10 @@ namespace MarketplaceSync.Web.Data
                 entity.Property(x => x.UserId).HasMaxLength(200);
                 entity.Property(x => x.Nickname).HasMaxLength(300);
 
-                entity.Property(x => x.AccessToken).HasColumnType("text");
-                entity.Property(x => x.RefreshToken).HasColumnType("text");
+                entity.Property(x => x.AccessToken).HasColumnType("text")
+                    .HasConversion(v => MarketplaceSync.Services.Auth.SecretCipher.Protect(v), v => MarketplaceSync.Services.Auth.SecretCipher.Unprotect(v));
+                entity.Property(x => x.RefreshToken).HasColumnType("text")
+                    .HasConversion(v => MarketplaceSync.Services.Auth.SecretCipher.Protect(v!), v => MarketplaceSync.Services.Auth.SecretCipher.Unprotect(v));
 
                 entity.Property(x => x.TokenType).HasMaxLength(100);
                 entity.Property(x => x.Scope).HasColumnType("text");
@@ -322,6 +325,8 @@ namespace MarketplaceSync.Web.Data
 
             builder.Entity<MarketplaceSync.Web.Models.Notifications.NotificationSettings>(entity =>
             {
+                entity.Property(x => x.TelegramBotToken)
+                    .HasConversion(v => MarketplaceSync.Services.Auth.SecretCipher.Protect(v!), v => MarketplaceSync.Services.Auth.SecretCipher.Unprotect(v));
                 entity.HasOne(x => x.Organization).WithMany().HasForeignKey(x => x.OrganizationId).OnDelete(DeleteBehavior.Cascade);
                 entity.HasIndex(x => x.OrganizationId).IsUnique();
                 entity.HasIndex(x => x.LinkCode);
@@ -379,6 +384,8 @@ namespace MarketplaceSync.Web.Data
             {
                 entity.HasIndex(x => new { x.OrganizationId, x.SellerId }).IsUnique();
             });
+            builder.Entity<MarketplaceSync.Web.Models.Automation.JobRun>(entity => entity.HasIndex(x => new { x.Job, x.Id }));
+
             builder.Entity<MarketplaceSync.Web.Models.Purchasing.SupplyTrip>(entity =>
             {
                 entity.HasIndex(x => new { x.OrganizationId, x.Date });

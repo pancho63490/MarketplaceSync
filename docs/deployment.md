@@ -4,7 +4,7 @@ MarketplaceSync does not store production credentials in the repository. Configu
 
 ## Own server (Vultr)
 
-See `deploy/vultr/LEEME.md`. Registration closes after the first account unless `Registration__Open=true`. `App__PublicUrl` is the public HTTPS address used for the eBay endpoint and password links.
+See `deploy/vultr/LEEME.md`. `Security__EncryptionKey` (32 bytes, base64) encrypts stored Mercado Libre and Telegram credentials; keep it outside the database and its backups. Without it, credentials are stored in plain text and the health check reports it. Registration closes after the first account unless `Registration__Open=true`. `App__PublicUrl` is the public HTTPS address used for the eBay endpoint and password links.
 
 ## Forgotten password
 

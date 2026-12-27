@@ -77,6 +77,8 @@ if (int.TryParse(renderPort, out var port))
     builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 }
 
+MarketplaceSync.Services.Auth.SecretCipher.Configure(builder.Configuration["Security:EncryptionKey"]);
+
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(databaseConnectionString));
 
@@ -86,7 +88,13 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IConfigureOptions<Mic
     new Microsoft.Extensions.Options.ConfigureOptions<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>(options =>
         options.XmlRepository = new DatabaseKeyRepository(services.GetRequiredService<IServiceScopeFactory>())));
 
-builder.Services.AddIdentity<IdentityUser, IdentityRole>()
+// Cinco contraseñas equivocadas seguidas: hay que esperar 15 minutos.
+builder.Services.AddIdentity<IdentityUser, IdentityRole>(options =>
+    {
+        options.Lockout.MaxFailedAccessAttempts = 5;
+        options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+        options.Lockout.AllowedForNewUsers = true;
+    })
     .AddEntityFrameworkStores<AppDbContext>()
     .AddErrorDescriber<SpanishIdentityErrorDescriber>()
     .AddDefaultTokenProviders();
@@ -208,7 +216,9 @@ builder.Services.AddScoped<MarketplaceSync.Services.Notifications.TelegramAssist
 
 builder.Services.AddScoped<MercadoLibreCategoryService>();
 
-builder.Services.AddHangfire(config =>
+builder.Logging.AddProvider(new JobProblemLoggerProvider());
+builder.Services.AddSingleton<JobRunFilter>();
+builder.Services.AddHangfire((services, config) =>
 {
     if (builder.Environment.IsDevelopment())
     {
@@ -219,6 +229,7 @@ builder.Services.AddHangfire(config =>
         config.UsePostgreSqlStorage(options =>
             options.UseNpgsqlConnection(databaseConnectionString));
     }
+    config.UseFilter(services.GetRequiredService<JobRunFilter>());
 });
 
 builder.Services.AddHangfireServer();
@@ -235,6 +246,9 @@ if (migrateOnly || migrateAndRun)
     await using var scope = app.Services.CreateAsyncScope();
     var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await dbContext.Database.MigrateAsync();
+    var encrypted = await MarketplaceSync.Services.Auth.SecretCipher.EncryptExistingAsync(dbContext);
+    if (encrypted > 0)
+        app.Logger.LogInformation("Encrypted {Count} stored credentials.", encrypted);
 
     if (migrateOnly)
         return;

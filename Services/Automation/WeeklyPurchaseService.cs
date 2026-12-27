@@ -120,6 +120,7 @@ public sealed class WeeklyPurchaseService
 
         list.Status = "approved";
         list.ApprovedAt = DateTime.UtcNow;
+        list.UsdToMxnRate = await _context.CrossBorderSettings.Where(s => s.OrganizationId == org).Select(s => (decimal?)s.UsdToMxnRate).FirstOrDefaultAsync(cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
         return problems.Count == 0 ? "Aprobada." : "Aprobada, con avisos: " + string.Join(" · ", problems);
     }
@@ -140,6 +141,11 @@ public sealed class WeeklyPurchaseService
         if (list is null) return "Ya no encontré esa lista.";
         if (list.Status == "received") return "Esa compra ya estaba recibida.";
         if (list.Status != "approved") return "Primero hay que aprobar la lista.";
+        var trip = await _context.SupplyTrips.AsNoTracking()
+            .Where(t => t.OrganizationId == org && t.PurchaseListId == listId && t.Status == Web.Models.Purchasing.SupplyTripStatus.Planning)
+            .Select(t => t.Name).FirstOrDefaultAsync(cancellationToken);
+        if (trip is not null)
+            return $"Esta compra está en «{trip}». Recíbela desde Viajes y paquetes para no sumarla dos veces.";
 
         var productIds = new HashSet<int>();
         var problems = new List<string>();

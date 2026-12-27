@@ -1,5 +1,6 @@
 using MarketplaceSync.Services.Automation;
 using MarketplaceSync.Web.Data;
+using MarketplaceSync.Web.Models;
 using MarketplaceSync.Web.Models.Automation;
 using MarketplaceSync.Web.Models.Questions;
 using MarketplaceSync.Web.Services.Tenancy;
@@ -19,6 +20,11 @@ public sealed class AutomationViewModel
     public int ThanksSentWeek { get; init; }
     public int ThanksFailedWeek { get; init; }
     public bool AiConfigured { get; init; }
+
+    /// <summary>Última ejecución de cada tarea programada y su último problema. Solo la ve el dueño.</summary>
+    public IReadOnlyList<(string Name, string Every, JobRun? Last, JobRun? LastProblem)>? Jobs { get; init; }
+    public bool PublishOnReceipt { get; init; }
+    public bool ImportAgent { get; init; }
 }
 
 /// <summary>Configuración → Automático: lo que la app hace sola.</summary>
@@ -45,6 +51,9 @@ public sealed class AutomationController : Controller
         var org = await _organizationContext.RequireCurrentOrganizationIdAsync(cancellationToken);
         var settings = await _automation.GetAsync(org, cancellationToken);
         var week = DateTime.UtcNow.AddDays(-7);
+        var costs = await _context.CrossBorderSettings.AsNoTracking().FirstOrDefaultAsync(s => s.OrganizationId == org, cancellationToken);
+        var userId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var isOwner = await _context.OrganizationMemberships.AnyAsync(m => m.OrganizationId == org && m.UserId == userId && m.Role == OrganizationRoles.Owner, cancellationToken);
         return View(new AutomationViewModel
         {
             Settings = settings,
@@ -56,8 +65,20 @@ public sealed class AutomationController : Controller
                 .OrderByDescending(q => q.AnsweredAt).Take(5).ToListAsync(cancellationToken),
             ThanksSentWeek = await _context.SalesOrders.CountAsync(o => o.OrganizationId == org && o.ThankYouStatus == "sent" && o.ThankYouSentAt >= week, cancellationToken),
             ThanksFailedWeek = await _context.SalesOrders.CountAsync(o => o.OrganizationId == org && o.ThankYouStatus == "failed" && o.ThankYouSentAt >= week, cancellationToken),
-            AiConfigured = _claude.IsConfigured
+            AiConfigured = _claude.IsConfigured,
+            Jobs = isOwner ? await JobsAsync(cancellationToken) : null,
+            PublishOnReceipt = costs?.PublishOnReceipt == true,
+            ImportAgent = costs?.ImportAgentEnabled == true
         });
+    }
+
+    private async Task<List<(string, string, JobRun?, JobRun?)>> JobsAsync(CancellationToken cancellationToken)
+    {
+        // Pocas filas: cada tarea conserva solo sus últimas ejecuciones.
+        var runs = (await _context.JobRuns.AsNoTracking().OrderByDescending(r => r.Id).ToListAsync(cancellationToken)).ToLookup(r => r.Job);
+        return MarketplaceSync.Services.Jobs.JobCatalog.All.Select(j => (j.Name, j.Every,
+            runs[j.Id].FirstOrDefault(r => r.FinishedAt != null) ?? runs[j.Id].FirstOrDefault(),
+            runs[j.Id].FirstOrDefault(r => r.Status is JobRunStatus.Failed or JobRunStatus.Warning))).ToList();
     }
 
     [HttpPost]

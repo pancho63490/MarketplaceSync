@@ -54,4 +54,10 @@ El dominio se conecta al final con `conectar-proxy.sh`. Si la otra app se vuelve
 | Actualizar | `sudo ./actualizar.sh` |
 | Recuperar contraseña | agrega `PasswordRecovery__Email` en `app.env`, corre `sudo docker compose up -d app` y busca `RECUPERAR CONTRASEÑA` en los registros |
 
-Los respaldos quedan en el mismo servidor: activa también los respaldos automáticos de Vultr o copia la carpeta `respaldos` a otro lado.
+Los respaldos quedan en el mismo servidor. Para tener una copia fuera, corre esto **en tu Mac** (baja el más reciente a `Documentos/Respaldos MarketplaceSync` y comprueba que llegó completo):
+
+```bash
+bash ~/MarketplaceSync/deploy/vultr/traer-respaldo.sh root@IP_DEL_SERVIDOR
+```
+
+Guarda también `CLAVE_CIFRADO` (está en `.env` del servidor) en tu app de contraseñas. No viaja en los respaldos: sin ella tus datos se recuperan igual, pero tendrás que volver a conectar Mercado Libre y Telegram.

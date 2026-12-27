@@ -187,13 +187,47 @@
     <section class="panel au-next" aria-labelledby="au-n">
         <div class="panel-head"><h2 id="au-n">@Html.Icon("bot") Ya corre solo</h2></div>
         <ul class="panel-body au-list">
-            <li>Buscar productos en tus categorías cada día y preparar los mejores (<a asp-controller="Agent" asp-action="Index">Agente de importación</a>).</li>
+            <li><a asp-controller="Agent" asp-action="Index">Agente de importación</a>: <b>@(Model.ImportAgent ? "encendido" : "apagado")</b>. Busca productos cada día y prepara los mejores; usa saldo de IA.</li>
             <li>Bajar el stock al vender y mandarlo a Mercado Libre.</li>
-            <li>Publicar al marcar "Recibido" una compra (con la foto en fondo blanco si está prendido arriba).</li>
+            <li><a asp-controller="WatchedCategories" asp-action="Index">Publicar al marcar "Recibido" una compra</a>: <b>@(Model.PublishOnReceipt ? "encendido" : "apagado")</b>.</li>
             <li>Avisos a Telegram de ventas, preguntas, atrasos y reclamos.</li>
         </ul>
     </section>
 </div>
+
+@if (Model.Jobs is { } jobs)
+{
+    var jmx = System.Globalization.CultureInfo.GetCultureInfo("es-MX");
+    string When(DateTime at) => at.AddHours(-7).ToString("d MMM, H:mm", jmx);
+    <section class="panel mt-3" id="tareas" aria-labelledby="au-jobs">
+        <div class="panel-head"><h2 id="au-jobs">Tareas de la app</h2><p class="mb-0">Cuándo corrió cada una y si tuvo algún problema. Hora de Juárez.</p></div>
+        <div class="table-responsive">
+            <table class="data-table promo-table">
+                <thead><tr><th>Tarea</th><th>Horario</th><th>Última vez</th><th>Resultado</th><th>Último problema</th></tr></thead>
+                <tbody>
+                    @foreach (var j in jobs)
+                    {
+                        var (label, tone) = j.Last?.Status switch
+                        {
+                            "ok" => ("Bien", "pill-ok"),
+                            "warning" => ("Con avisos", "pill-warn"),
+                            "failed" => ("Falló", "pill-bad"),
+                            "running" => ("Corriendo", ""),
+                            _ => ("Aún no corre", "")
+                        };
+                        <tr>
+                            <td class="promo-title">@j.Name</td>
+                            <td data-label="Horario">@j.Every</td>
+                            <td data-label="Última vez">@(j.Last is { } last ? When(last.StartedAt) : "—")</td>
+                            <td data-label="Resultado"><span class="pill @tone">@label</span></td>
+                            <td data-label="Último problema" class="small">@(j.LastProblem is { } p ? $"{When(p.StartedAt)}: {p.Message}" : "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
 
 @section Scripts {
     <script>

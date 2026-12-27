@@ -96,6 +96,7 @@
             </form>
         </div>
     </header>
+    <partial name="_ExchangeRateWarning" model="ViewBag.CostSettings as MarketplaceSync.Web.Models.CrossBorder.CrossBorderSettings" />
 
     @if (TempData["Success"] is string success)
     {

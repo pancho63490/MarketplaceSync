@@ -62,8 +62,12 @@ namespace MarketplaceSync.Services.Jobs
             var updated = await rates.UpdateAllAsync();
             _logger.LogInformation("Exchange rate updated for {Count} organization(s).", updated);
 
-            // Con el dólar y los costos de hoy, ¿alguna publicación dejó de ganar lo mínimo?
             var context = scope.ServiceProvider.GetRequiredService<MarketplaceSync.Web.Data.AppDbContext>();
+            // Que falle a la vista (y se reintente) en lugar de seguir calculando con un dólar viejo.
+            if (updated == 0 && await context.CrossBorderSettings.AnyAsync(s => s.AutoExchangeRate))
+                throw new InvalidOperationException("No se pudo leer el tipo de cambio oficial.");
+
+            // Con el dólar y los costos de hoy, ¿alguna publicación dejó de ganar lo mínimo?
             var orgs = await context.NotificationSettings.AsNoTracking()
                 .Where(x => x.TelegramChatId != null)
                 .Select(x => x.OrganizationId)

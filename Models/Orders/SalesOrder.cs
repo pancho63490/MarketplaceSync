@@ -97,8 +97,17 @@ public class SalesOrder
     /// <summary>Retención de ISR + IVA calculada con la tasa de Costos de cruce (con o sin RFC).</summary>
     public decimal? TaxWithheldMxn { get; set; }
 
-    /// <summary>Costo puesto en Juárez de lo vendido (con el tipo de cambio del día del cálculo).</summary>
+    /// <summary>
+    /// Costo puesto en Juárez de lo vendido. Queda fijo desde el primer cálculo: ni el dólar de hoy ni otra compra
+    /// lo cambian (solo pasa de estimado a real si el costo del viaje llega en los primeros días).
+    /// </summary>
     public decimal? ProductCostMxn { get; set; }
+
+    /// <summary>true = costo real de un viaje; false = estimado con Costos de cruce.</summary>
+    public bool? ProductCostIsReal { get; set; }
+
+    /// <summary>Tipo de cambio con el que se fijó el costo.</summary>
+    public decimal? CostUsdToMxnRate { get; set; }
 
     /// <summary>Cobrado − comisión − envío − retención − costo. Null si falta el costo de algún producto.</summary>
     public decimal? RealProfitMxn { get; set; }
