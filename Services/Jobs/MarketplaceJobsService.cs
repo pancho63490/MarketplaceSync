@@ -68,6 +68,12 @@ namespace MarketplaceSync.Services.Jobs
                 .Where(x => x.TelegramChatId != null)
                 .Select(x => x.OrganizationId)
                 .ToListAsync();
+            await ReviewPricesAsync(orgs);
+        }
+
+        /// <summary>Propone por Telegram el precio de las publicaciones que ya no ganan lo mínimo.</summary>
+        private async Task ReviewPricesAsync(IReadOnlyCollection<Guid> orgs)
+        {
             foreach (var org in orgs)
             {
                 try
@@ -127,12 +133,12 @@ namespace MarketplaceSync.Services.Jobs
 
         /// <summary>
         /// Checks source price and stock for all monitored products every 4 hours.
-        /// Updates Mercado Libre listings automatically on significant changes.
+        /// Never changes prices: proposes them (Telegram) when a listing no longer earns the minimum.
         /// </summary>
         [DisableConcurrentExecution(timeoutInSeconds: 3600)]
         public async Task MonitorSourcePricesAndStock()
         {
-            await _sourcePriceMonitor.MonitorAllProductsAsync();
+            await ReviewPricesAsync(await _sourcePriceMonitor.MonitorAllProductsAsync());
         }
     
         /// <summary>

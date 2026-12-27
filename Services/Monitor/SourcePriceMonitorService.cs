@@ -12,16 +12,14 @@ namespace MarketplaceSync.Services.Monitor;
 
 /// <summary>
 /// Revisa precio y disponibilidad en la fuente (eBay/Amazon/AliExpress) de los productos
-/// rastreados. Recalcula el precio con CrossBorderPricingService cuando el cambio es
-/// significativo y sincroniza Mercado Libre.
+/// rastreados y actualiza el costo de referencia. Nunca cambia precios en Mercado Libre: si con el
+/// costo nuevo una publicación ya no gana lo mínimo, RepricingService lo propone y tú confirmas.
 ///
 /// Reglas de seguridad:
 /// - Los productos se procesan en secuencia: AppDbContext no admite operaciones concurrentes.
 /// - Si el producto tiene inventario propio (variantes con stock), la fuente agotada NO pausa
 ///   la publicación: ese stock ya está físicamente en Juárez.
 /// - Al reactivar una publicación se usa una cantidad conservadora para no sobrevender.
-/// - El precio de publicaciones con variaciones no se modifica aquí (Mercado Libre exige
-///   actualizar cada variación); se registra en logs para revisión.
 /// - El estado local solo cambia cuando Mercado Libre confirma la actualización.
 /// </summary>
 public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
@@ -34,7 +32,6 @@ public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
     private readonly AppDbContext _context;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ProductExtractorService _extractor;
-    private readonly ICrossBorderPricingService _crossBorderPricingService;
     private readonly IMercadoLibreService _mercadoLibreService;
     private readonly IMercadoLibreAuthService _mercadoLibreAuthService;
     private readonly ILogger<SourcePriceMonitorService> _logger;
@@ -43,7 +40,6 @@ public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
         AppDbContext context,
         IHttpClientFactory httpClientFactory,
         ProductExtractorService extractor,
-        ICrossBorderPricingService crossBorderPricingService,
         IMercadoLibreService mercadoLibreService,
         IMercadoLibreAuthService mercadoLibreAuthService,
         ILogger<SourcePriceMonitorService> logger)
@@ -51,35 +47,39 @@ public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
         _context = context;
         _httpClientFactory = httpClientFactory;
         _extractor = extractor;
-        _crossBorderPricingService = crossBorderPricingService;
         _mercadoLibreService = mercadoLibreService;
         _mercadoLibreAuthService = mercadoLibreAuthService;
         _logger = logger;
     }
 
-    public async Task MonitorAllProductsAsync(CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyCollection<Guid>> MonitorAllProductsAsync(CancellationToken cancellationToken = default)
     {
-        var productIds = await _context.Products
+        var products = await _context.Products
             .AsNoTracking()
             .Where(p =>
                 MonitoredMarketplaces.Contains(p.SourceMarketplace.ToUpper()) &&
                 p.SourceUrl != "" &&
                 p.Status != "Archived")
             .OrderBy(p => p.LastSourceCheckAt ?? DateTime.MinValue)
-            .Select(p => p.Id)
+            .Select(p => new { p.Id, p.OrganizationId })
             .ToListAsync(cancellationToken);
+        var organizationsWithChanges = new HashSet<Guid>();
 
-        _logger.LogInformation("SourcePriceMonitor: checking {Count} products.", productIds.Count);
+        _logger.LogInformation("SourcePriceMonitor: checking {Count} products.", products.Count);
 
         int stockChanged = 0, priceChanged = 0, errors = 0;
 
-        foreach (var productId in productIds)
+        foreach (var (productId, organizationId) in products.Select(p => (p.Id, p.OrganizationId)))
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             var result = await CheckProductAsync(productId, cancellationToken);
             if (result.StockChanged) stockChanged++;
-            if (result.PriceChanged) priceChanged++;
+            if (result.PriceChanged)
+            {
+                priceChanged++;
+                organizationsWithChanges.Add(organizationId);
+            }
             if (result.Outcome.StartsWith("Error", StringComparison.Ordinal)) errors++;
 
             // Libera el tracking para que el job no acumule memoria en catálogos grandes.
@@ -90,6 +90,7 @@ public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
         _logger.LogInformation(
             "SourcePriceMonitor: done. StockChanged={StockChanged}, PriceChanged={PriceChanged}, Errors={Errors}",
             stockChanged, priceChanged, errors);
+        return organizationsWithChanges;
     }
 
     public async Task<SourceCheckResult> CheckProductAsync(
@@ -130,7 +131,6 @@ public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
 
             var stockChanged = false;
             var priceChanged = false;
-            decimal? newListingPrice = null;
             var hasOwnInventory = product.Variants.Any(v => v.IsActive && v.Stock > 0);
 
             // ── Disponibilidad ───────────────────────────────────
@@ -180,20 +180,6 @@ public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
                     _logger.LogInformation(
                         "Product {Id} source price changed: {Old} → {New} ({Pct:P1})",
                         product.Id, oldPrice, newSourcePrice, changeFraction);
-
-                    // Con inventario propio el costo ya se pagó; el precio de la fuente
-                    // solo sirve como referencia para la siguiente compra.
-                    if (!hasOwnInventory)
-                    {
-                        newListingPrice = await RecalculateListingPriceAsync(
-                            product, newSourcePrice.Value, cancellationToken);
-
-                        if (newListingPrice.HasValue)
-                        {
-                            await UpdateMercadoLibrePriceAsync(
-                                product, newListingPrice.Value, cancellationToken);
-                        }
-                    }
                 }
             }
 
@@ -207,7 +193,7 @@ public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
                 priceChanged,
                 newStock,
                 newSourcePrice,
-                newListingPrice,
+                null,
                 "OK");
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
@@ -227,35 +213,6 @@ public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
             }
 
             return new SourceCheckResult(product.Id, false, false, null, null, null, "Error:" + ex.Message);
-        }
-    }
-
-    // ─────────────────────────────────────────────────────────────
-    // Recalcular precio
-    // ─────────────────────────────────────────────────────────────
-
-    private async Task<decimal?> RecalculateListingPriceAsync(
-        Product product,
-        decimal newSourcePrice,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var settings = await _crossBorderPricingService
-                .GetOrCreateSettingsAsync(product.OrganizationId, cancellationToken);
-
-            var sourceIsMxn = string.Equals(product.SourceCurrency, "MXN", StringComparison.OrdinalIgnoreCase);
-
-            var breakdown = sourceIsMxn
-                ? _crossBorderPricingService.CalculatePricingFromMxn(newSourcePrice, settings)
-                : _crossBorderPricingService.CalculatePricing(newSourcePrice, settings);
-
-            return breakdown.IsProfitable ? breakdown.SuggestedListingPriceMxn : null;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Could not recalculate price for product {Id}.", product.Id);
-            return null;
         }
     }
 
@@ -302,33 +259,6 @@ public sealed class SourcePriceMonitorService : ISourcePriceMonitorService
 
                 pub.Status = "active";
                 pub.IsPublished = true;
-                pub.UpdatedAt = DateTime.UtcNow;
-            }
-        }
-    }
-
-    private async Task UpdateMercadoLibrePriceAsync(
-        Product product,
-        decimal newPriceMxn,
-        CancellationToken cancellationToken)
-    {
-        foreach (var pub in MercadoLibrePublications(product).Where(p => p.IsPublished))
-        {
-            if (pub.Variants.Count > 0)
-            {
-                _logger.LogInformation(
-                    "Skipping automatic price update for item {ItemId}: publication has variations. Suggested price {Price}.",
-                    pub.ExternalItemId, newPriceMxn);
-                continue;
-            }
-
-            var rounded = Math.Round(newPriceMxn, 2);
-            var ok = await PutMercadoLibreItemAsync(
-                product.OrganizationId, pub, new { price = rounded }, cancellationToken);
-
-            if (ok)
-            {
-                pub.Price = rounded;
                 pub.UpdatedAt = DateTime.UtcNow;
             }
         }
