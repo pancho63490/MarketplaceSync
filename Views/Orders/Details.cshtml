@@ -118,6 +118,10 @@
 
         <section class="panel" aria-labelledby="od-items">
             <div class="panel-head"><h2 id="od-items">Productos</h2></div>
+            @if (o.InventoryIssue is not null)
+            {
+                <div class="alert alert-warning m-3">@o.InventoryIssue. La publicación no dice qué SKU se vendió: ajusta las piezas a mano en <a asp-controller="Inventory" asp-action="Index">Inventario</a> y ponle su SKU a la publicación.</div>
+            }
             <ul class="od-items">
                 @foreach (var item in o.Items)
                 {

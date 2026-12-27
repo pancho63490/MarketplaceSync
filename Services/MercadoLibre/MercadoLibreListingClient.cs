@@ -153,6 +153,28 @@ public sealed class MercadoLibreListingClient
             .ToList();
     }
 
+    /// <summary>
+    /// SKU del vendedor. Mercado Libre lo manda en los pedidos solo si está en este atributo;
+    /// seller_custom_field es de uso interno y no se relaciona con él.
+    /// </summary>
+    public const string SellerSkuId = "SELLER_SKU";
+
+    /// <summary>SKU guardado en una publicación o variación (null si no tiene).</summary>
+    public static string? ReadSellerSku(JsonElement element)
+    {
+        if (element.TryGetProperty("attributes", out var attributes) && attributes.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var attribute in attributes.EnumerateArray())
+            {
+                if (attribute.TryGetProperty("id", out var id) && id.GetString() == SellerSkuId &&
+                    attribute.TryGetProperty("value_name", out var value) && value.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(value.GetString()))
+                    return value.GetString()!.Trim();
+            }
+        }
+        return null;
+    }
+
     /// <summary>Nombres en español de los tipos de publicación de México.</summary>
     public static string ListingTypeName(string? id) => id switch
     {

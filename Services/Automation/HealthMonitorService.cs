@@ -85,6 +85,19 @@ public sealed class HealthMonitorService
         else
             checks.Add(new("Stock en Mercado Libre", true, "Sin errores en 24 horas"));
 
+        // 2b) Ventas de productos que controla la app y que no se pudieron descontar.
+        var notDeducted = await _context.SalesOrders.AsNoTracking()
+            .Where(o => o.OrganizationId == org && o.Status == "paid" && o.InventoryIssue != null && o.DateCreated >= now.AddDays(-7))
+            .OrderByDescending(o => o.DateCreated)
+            .Select(o => new { o.ExternalOrderId, o.InventoryIssue })
+            .Take(20)
+            .ToListAsync(cancellationToken);
+        if (notDeducted.Count > 0)
+            problems.Add(new("stock-unmatched", $"{notDeducted.Count} {(notDeducted.Count == 1 ? "venta no se descontó" : "ventas no se descontaron")} del inventario",
+                $"Pedido #{notDeducted[0].ExternalOrderId}: {Short(notDeducted[0].InventoryIssue, 120)}. Ponle el SKU a la publicación y ajusta las piezas en Inventario.", "/Inventory"));
+        else
+            checks.Add(new("Ventas descontadas del inventario", true, "Al día"));
+
         // 3) Facturas que no se subieron a la compra.
         var invoiceUploads = await _context.SalesInvoices.AsNoTracking()
             .CountAsync(i => i.OrganizationId == org && i.Status == "issued" && i.Kind == "individual" &&
@@ -142,6 +155,7 @@ public sealed class HealthMonitorService
         "ml-token" => "La sesión de Mercado Libre volvió a funcionar",
         "ml-orders-error" or "ml-orders-stale" => "Los pedidos se vuelven a sincronizar",
         "ml-none" => "Ya hay una cuenta de Mercado Libre conectada",
+        "stock-unmatched" => "Las ventas ya se descuentan del inventario",
         "stock-push" => "Mercado Libre ya acepta el stock",
         "invoice-upload" => "Las facturas ya se subieron a Mercado Libre",
         "ai-key" => "La IA ya está encendida",

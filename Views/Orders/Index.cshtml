@@ -217,6 +217,7 @@
                         </span>
                         <span class="order-card-pills">
                             @if (ship is { } sh) { <span class="pill @sh.Tone">@sh.Label</span> }
+                            @if (order.InventoryIssue is not null) { <span class="pill pill-bad" title="@order.InventoryIssue">Sin descontar</span> }
                             @if (order.PackedAt is not null) { <span class="pill pill-ok">Empacado ✓</span> }
                             else if (order.LabelPrintedAt is not null && order.NeedsShipping) { <span class="pill">Etiqueta descargada</span> }
                             else { <span class="pill @StatusClass(order.Status)">@StatusLabel(order.Status)</span> }
@@ -257,6 +258,7 @@
                             <span class="pill @StatusClass(order.Status)">@StatusLabel(order.Status)</span>
                             @if (Shipping(order) is { } ship) { <span class="pill @ship.Tone d-table mt-1">@ship.Label</span> }
                             @if (Deadline(order) is { } dl) { <span class="sub">@dl</span> }
+                            @if (order.InventoryIssue is not null) { <span class="pill pill-bad d-table mt-1" title="@order.InventoryIssue">Sin descontar</span> }
                             @if (order.PackedAt is not null) { <span class="pill pill-ok d-table mt-1">Empacado ✓</span> }
                         </td>
                         <td class="num fw-bold">@order.TotalAmount.ToString("C2", mx)@if (order.CurrencyId != "MXN") { <span class="sub">@order.CurrencyId</span> }

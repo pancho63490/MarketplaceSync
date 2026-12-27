@@ -80,6 +80,15 @@ public class SalesOrder
         ShippingStatus is "pending" or "handling" or "ready_to_ship" &&
         ShippingSubstatus is not ("in_hub" or "in_packing_list" or "picked_up" or "dropped_off" or "in_warehouse");
 
+    // ── Inventario (InventoryService) ──
+
+    /// <summary>Primera vez que la venta (pagada o cancelada) se revisó contra el inventario.</summary>
+    public DateTime? InventoryReconciledAt { get; set; }
+
+    /// <summary>Por qué no se pudo descontar alguna pieza que sí controla la app; null = sin problema.</summary>
+    [MaxLength(300)]
+    public string? InventoryIssue { get; set; }
+
     // ── Ganancia de la venta (OrderProfitService) ──
 
     /// <summary>Envío que pagó el vendedor según Mercado Libre (GET /shipments/{id}/costs, senders[].cost).</summary>

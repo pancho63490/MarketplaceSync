@@ -1,6 +1,8 @@
 using MarketplaceSync.Services.Interfaces;
 using MarketplaceSync.Web.Data;
+using MarketplaceSync.Web.Models;
 using MarketplaceSync.Web.Models.Inventory;
+using MarketplaceSync.Web.Models.Orders;
 using Microsoft.EntityFrameworkCore;
 
 namespace MarketplaceSync.Services.Inventory;
@@ -33,7 +35,6 @@ public sealed class InventoryService : IInventoryService
         CancellationToken cancellationToken = default)
     {
         var order = await _dbContext.SalesOrders
-            .AsNoTracking()
             .Include(x => x.Items)
             .SingleAsync(x => x.Id == salesOrderId, cancellationToken);
 
@@ -41,11 +42,6 @@ public sealed class InventoryService : IInventoryService
         var cancelled = FinalCancelledStatuses.Contains(order.Status);
         if (!paid && !cancelled)
             return new InventoryReconciliationResult(0, 0, 0);
-
-        var quantitiesBySku = order.Items
-            .Where(x => !string.IsNullOrWhiteSpace(x.SellerSku) && x.Quantity > 0)
-            .GroupBy(x => x.SellerSku!.Trim(), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Sum(x => x.Quantity), StringComparer.OrdinalIgnoreCase);
 
         var currentDeltasByVariant = await _dbContext.InventoryMovements
             .AsNoTracking()
@@ -62,29 +58,49 @@ public sealed class InventoryService : IInventoryService
             .GroupBy(x => x.ProductVariantId)
             .Select(group => new { VariantId = group.Key, Delta = group.Sum(x => x.QuantityDelta) })
             .ToDictionaryAsync(x => x.VariantId, x => x.Delta, cancellationToken);
-        var normalizedSkus = quantitiesBySku.Keys.Select(x => x.ToUpperInvariant()).ToArray();
         var existingVariantIds = currentDeltasByVariant.Keys.ToArray();
-        var variants = await _dbContext.ProductVariants
-            .Where(x => x.OrganizationId == order.OrganizationId &&
-                        (normalizedSkus.Contains(x.Sku.ToUpper()) || existingVariantIds.Contains(x.Id)))
-            .ToListAsync(cancellationToken);
-        var variantsBySku = variants.ToDictionary(x => x.Sku, StringComparer.OrdinalIgnoreCase);
-        var variantsById = variants.ToDictionary(x => x.Id);
+        var variantsById = await _dbContext.ProductVariants
+            .Where(x => x.OrganizationId == order.OrganizationId && existingVariantIds.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id, cancellationToken);
         var targetDeltasByVariant = new Dictionary<int, int>();
         var movementsCreated = 0;
         var unitsChanged = 0;
-        var unmatchedSkus = 0;
+        var firstReview = order.InventoryReconciledAt is null;
+        var unmatched = new List<string>();
 
-        foreach (var (sku, orderedQuantity) in quantitiesBySku)
+        foreach (var (item, match) in await MatchItemsAsync(order, cancellationToken))
         {
-            if (!variantsBySku.TryGetValue(sku, out var variant))
+            if (match.Variant is not { } variant)
             {
-                unmatchedSkus++;
+                if (match.ControlledByApp)
+                    unmatched.Add(item.Title ?? item.ExternalItemId);
                 continue;
             }
 
-            targetDeltasByVariant[variant.Id] = paid ? -orderedQuantity + returnedByVariant.GetValueOrDefault(variant.Id) : 0;
+            if (!currentDeltasByVariant.ContainsKey(variant.Id))
+            {
+                // El stock con el que nació el SKU ya no incluía las ventas anteriores: descontarlas sería restarlas dos veces.
+                if (order.DateCreated < variant.CreatedAt)
+                    continue;
+                // Una venta que ya se revisó sin SKU no se descuenta después por su cuenta: el stock pudo corregirse a mano.
+                if (!match.BySku && !firstReview)
+                    continue;
+            }
+
+            variantsById[variant.Id] = variant;
+            // El resto de la app (devoluciones, empaque, resurtido) reconoce la pieza por su SKU.
+            if (!match.BySku)
+                item.SellerSku = variant.Sku;
+            targetDeltasByVariant[variant.Id] = paid
+                ? targetDeltasByVariant.GetValueOrDefault(variant.Id, returnedByVariant.GetValueOrDefault(variant.Id)) - item.Quantity
+                : 0;
         }
+
+        var issue = paid && unmatched.Count > 0
+            ? "No se descontó del inventario: " + string.Join(", ", unmatched)
+            : null;
+        order.InventoryIssue = issue is { Length: > 300 } ? issue[..299] + "…" : issue;
+        order.InventoryReconciledAt ??= DateTime.UtcNow;
 
         foreach (var existingVariantId in existingVariantIds)
             targetDeltasByVariant.TryAdd(existingVariantId, 0);
@@ -128,22 +144,72 @@ public sealed class InventoryService : IInventoryService
             unitsChanged += adjustment;
         }
 
+        await _dbContext.SaveChangesAsync(cancellationToken);
         if (movementsCreated > 0)
         {
-            await _dbContext.SaveChangesAsync(cancellationToken);
             _stockSync.RequestPush(targetDeltasByVariant.Keys
                 .Where(variantsById.ContainsKey)
                 .Select(id => variantsById[id].ProductId));
         }
 
-        if (unmatchedSkus > 0)
+        if (unmatched.Count > 0)
         {
             _logger.LogWarning(
-                "Order {SalesOrderId} has {UnmatchedSkus} SKU values without a matching product variant.",
+                "Order {SalesOrderId} has {Unmatched} item(s) controlled by the app without a matching SKU.",
                 order.Id,
-                unmatchedSkus);
+                unmatched.Count);
         }
 
-        return new InventoryReconciliationResult(movementsCreated, unitsChanged, unmatchedSkus);
+        return new InventoryReconciliationResult(movementsCreated, unitsChanged, unmatched.Count);
+    }
+
+    /// <summary>Con qué SKU se liga una pieza vendida. ControlledByApp: el producto sí lleva inventario en la app.</summary>
+    private sealed record ItemMatch(ProductVariant? Variant, bool BySku, bool ControlledByApp);
+
+    /// <summary>
+    /// Liga cada pieza del pedido con su SKU: 1) el SKU que manda Mercado Libre, 2) la variación publicada,
+    /// 3) la publicación, si su producto tiene un solo SKU activo. Si hay varios SKU y no se sabe cuál, no se adivina.
+    /// </summary>
+    private async Task<List<(SalesOrderItem Item, ItemMatch Match)>> MatchItemsAsync(SalesOrder order, CancellationToken cancellationToken)
+    {
+        var items = order.Items.Where(x => x.Quantity > 0).ToList();
+        var skus = items.Where(x => !string.IsNullOrWhiteSpace(x.SellerSku))
+            .Select(x => x.SellerSku!.Trim().ToUpperInvariant()).Distinct().ToArray();
+        var bySku = (await _dbContext.ProductVariants
+                .Where(x => x.OrganizationId == order.OrganizationId && skus.Contains(x.Sku.ToUpper()))
+                .ToListAsync(cancellationToken))
+            .GroupBy(x => x.Sku, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var itemIds = items.Select(x => x.ExternalItemId).Distinct().ToArray();
+        var publications = await _dbContext.MarketplacePublications
+            .Include(x => x.Product).ThenInclude(x => x.Variants)
+            .Include(x => x.Variants)
+            .Where(x => x.Product.OrganizationId == order.OrganizationId && x.Marketplace == "MercadoLibre" &&
+                        x.ExternalItemId != null && itemIds.Contains(x.ExternalItemId))
+            .ToListAsync(cancellationToken);
+
+        return items.Select(item =>
+        {
+            if (!string.IsNullOrWhiteSpace(item.SellerSku) && bySku.TryGetValue(item.SellerSku.Trim(), out var variant))
+                return (item, new ItemMatch(variant, true, true));
+
+            var publication = publications.FirstOrDefault(x => string.Equals(x.ExternalItemId, item.ExternalItemId, StringComparison.OrdinalIgnoreCase));
+            if (publication is null)
+                return (item, new ItemMatch(null, false, false));
+
+            var active = publication.Product.Variants.Where(x => x.IsActive).ToList();
+            if (!string.IsNullOrWhiteSpace(item.ExternalVariationId))
+            {
+                var link = publication.Variants.FirstOrDefault(x => x.ExternalVariationId == item.ExternalVariationId);
+                if (link is not null && publication.Product.Variants.FirstOrDefault(x => x.Id == link.ProductVariantId) is { } linked)
+                    return (item, new ItemMatch(linked, false, true));
+            }
+
+            // Con variaciones en Mercado Libre, un solo SKU no dice cuál se vendió.
+            return active.Count == 1 && string.IsNullOrWhiteSpace(item.ExternalVariationId)
+                ? (item, new ItemMatch(active[0], false, true))
+                : (item, new ItemMatch(null, false, active.Any(x => x.CreatedAt <= order.DateCreated)));
+        }).ToList();
     }
 }

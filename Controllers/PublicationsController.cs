@@ -219,40 +219,13 @@ public sealed class PublicationsController : Controller
     public async Task<IActionResult> ManageStock(int publicationId, CancellationToken cancellationToken)
     {
         var organizationId = await _organizationContext.RequireCurrentOrganizationIdAsync(cancellationToken);
-        var publication = await _context.MarketplacePublications
-            .Include(p => p.Product).ThenInclude(p => p.Variants)
-            .Include(p => p.Variants)
-            .FirstOrDefaultAsync(p => p.Id == publicationId && p.Product.OrganizationId == organizationId, cancellationToken);
-        if (publication is null)
+        var result = await HttpContext.RequestServices
+            .GetRequiredService<MarketplaceSync.Services.Inventory.AppStockControlService>()
+            .StartAsync(organizationId, publicationId, cancellationToken);
+        if (result is null)
             return NotFound();
 
-        if (publication.Product.Variants.Any(v => v.IsActive))
-        {
-            TempData["Error"] = "Este producto ya controla su stock desde la app.";
-            return RedirectToAction(nameof(Index));
-        }
-
-        var baseSku = $"ML-{publication.ExternalItemId}";
-        var sku = baseSku;
-        var suffix = 1;
-        while (await _context.ProductVariants.AnyAsync(v => v.OrganizationId == organizationId && v.Sku == sku, cancellationToken))
-            sku = $"{baseSku}-{++suffix}";
-
-        publication.Product.Variants.Add(new ProductVariant
-        {
-            OrganizationId = organizationId,
-            Sku = sku,
-            AttributesJson = "{}",
-            Price = publication.Price,
-            Stock = Math.Max(0, publication.Stock ?? 0),
-            IsActive = true,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow
-        });
-        await _context.SaveChangesAsync(cancellationToken);
-
-        TempData["Success"] = $"Listo: el SKU {sku} empieza con {publication.Stock ?? 0} piezas. " +
-                              "Desde ahora las ventas, recepciones y ajustes de Inventario actualizan Mercado Libre.";
+        TempData[result.Ok ? "Success" : "Error"] = result.Message;
         return RedirectToAction(nameof(Index));
     }
 

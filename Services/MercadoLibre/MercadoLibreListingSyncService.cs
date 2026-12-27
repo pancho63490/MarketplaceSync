@@ -42,6 +42,7 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
 {
     private const int MaxListingsPerAccount = 1000;
     private const int MaxFeeLookupsPerSync = 60;
+    private static readonly TimeSpan OrdersFreshness = TimeSpan.FromMinutes(20);
 
     private readonly AppDbContext _context;
     private readonly IHttpClientFactory _httpClientFactory;
@@ -114,7 +115,7 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
                 ids = ids.Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxListingsPerAccount).ToList();
 
                 var items = await GetItemsAsync(token, ids, cancellationToken);
-                var result = await ApplyItemsAsync(organizationId, account.Id, token, items, cancellationToken);
+                var result = await ApplyItemsAsync(organizationId, account, token, items, cancellationToken);
                 listings += result.Listings;
                 imported += result.Imported;
                 pushed += result.Pushed;
@@ -163,11 +164,12 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
 
     private async Task<ApplyResult> ApplyItemsAsync(
         Guid organizationId,
-        int accountId,
+        MarketplaceAccount account,
         string token,
         IReadOnlyList<JsonElement> items,
         CancellationToken cancellationToken)
     {
+        var accountId = account.Id;
         var itemIds = items.Select(i => ReadString(i, "id")).Where(x => x != null).Cast<string>().ToList();
         var publications = await _context.MarketplacePublications
             .Include(p => p.Product).ThenInclude(p => p.Variants)
@@ -196,7 +198,7 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
             if (string.IsNullOrWhiteSpace(itemId))
                 continue;
 
-            var sku = ReadString(item, "seller_custom_field") ?? ReadAttribute(item, "SELLER_SKU");
+            var sku = ReadAttribute(item, "SELLER_SKU") ?? ReadString(item, "seller_custom_field");
             var hasVariations = item.TryGetProperty("variations", out var variations) &&
                                 variations.ValueKind == JsonValueKind.Array && variations.GetArrayLength() > 0;
 
@@ -264,6 +266,8 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
                 }
             }
 
+            var lastKnownStock = publication.Stock;
+            var lastReadAt = publication.LastSyncedAt;
             var price = ReadDecimal(item, "price");
             publication.Price = price ?? publication.Price;
             publication.Stock = ReadInt(item, "available_quantity") ?? publication.Stock;
@@ -307,7 +311,13 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
             if (activeVariants.Count > 0 && !hasVariations)
             {
                 var desired = MarketplaceSync.Services.Inventory.StockReserve.Publishable(activeVariants, reserve);
-                if (desired != publication.Stock)
+                if (desired > publication.Stock && !CanRaiseStock(account, lastKnownStock, publication.Stock, lastReadAt))
+                {
+                    _logger.LogInformation(
+                        "Stock of {ItemId} not raised from {Remote} to {Desired}: orders are not up to date yet.",
+                        itemId, publication.Stock, desired);
+                }
+                else if (desired != publication.Stock)
                 {
                     var error = await PutAsync(token, itemId, new { available_quantity = desired }, cancellationToken);
                     RecordPush(publication, error, desired);
@@ -316,12 +326,28 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
             }
             else if (hasVariations && publication.Variants.Count > 0)
             {
-                pushed += await PushVariationsAsync(token, publication, activeVariants, variations, reserve, cancellationToken);
+                var canRaise = CanRaiseStock(account, lastKnownStock, publication.Stock, lastReadAt);
+                pushed += await PushVariationsAsync(token, publication, activeVariants, variations, reserve, cancellationToken, canRaise);
             }
         }
 
         await _context.SaveChangesAsync(cancellationToken);
         return new ApplyResult(items.Count, imported, pushed);
+    }
+
+    /// <summary>
+    /// ¿Se puede subir el stock en Mercado Libre? Si allá hay menos piezas que en la app puede ser una venta que aún no se
+    /// descuenta: reponerlas sería vender lo que ya no hay. Solo se sube cuando los pedidos están al día.
+    /// </summary>
+    public static bool CanRaiseStock(MarketplaceAccount account, int? lastKnownStock, int? remoteStock, DateTime? lastReadAt)
+    {
+        if (account.LastOrdersSyncError is not null || account.LastOrdersSyncAt is not { } ordersAt ||
+            DateTime.UtcNow - ordersAt > OrdersFreshness)
+            return false;
+        // Bajó desde la última lectura: se espera a la siguiente, cuando los pedidos ya se hayan revisado.
+        if (lastKnownStock is not null && remoteStock < lastKnownStock)
+            return false;
+        return lastReadAt is null || ordersAt > lastReadAt;
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -383,7 +409,8 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
         IReadOnlyList<ProductVariant> variants,
         JsonElement remoteVariations,
         int reserve,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool canRaise = true)
     {
         var remoteQuantity = new Dictionary<string, int>();
         if (remoteVariations.ValueKind == JsonValueKind.Array)
@@ -405,7 +432,8 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
             })
             .Where(x => x.Variant != null)
             .Select(x => new { x.Link.ExternalVariationId, Quantity = MarketplaceSync.Services.Inventory.StockReserve.Publishable(x.Variant!, reserve) })
-            .Where(x => !remoteQuantity.TryGetValue(x.ExternalVariationId!, out var current) || current != x.Quantity)
+            .Where(x => !remoteQuantity.TryGetValue(x.ExternalVariationId!, out var current) ||
+                        x.Quantity < current || (x.Quantity > current && canRaise))
             .ToList();
         if (changes.Count == 0)
             return 0;

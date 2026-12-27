@@ -1778,6 +1778,13 @@ namespace MarketplaceSync.Web.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("InventoryIssue")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTime?>("InventoryReconciledAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("LabelPrintedAt")
                         .HasColumnType("timestamp with time zone");
 
