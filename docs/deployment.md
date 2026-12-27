@@ -55,6 +55,12 @@ The `--migrate` command and a normal web start require only database configurati
 
 The Docker image starts with `--migrate-and-run`, so free Render web services apply pending migrations automatically before starting the web server. Leave Render's Docker Command empty so the image uses its default entrypoint.
 
+## Upgrading to the December 2026 stabilization release
+
+1. Back up the database first. The release applies four migrations at startup (`AddInventoryReview`, `AddPublishingStartedAt`, `SplitSharedShippingCost`, `AddDataProtectionKeys`). They add columns and one table, mark existing orders as already reviewed, and correct the shipping cost of past multi-order carts.
+2. Users sign in once more after this deploy; later deploys and restarts keep the session.
+3. Rolling back to the previous release does not require undoing the migrations: the old code ignores the new columns. Restore the backup only if data looks wrong.
+
 ## Credential rotation
 
 If a credential is exposed or committed:
