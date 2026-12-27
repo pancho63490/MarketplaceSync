@@ -816,6 +816,16 @@ var product = await _context.Products
         model.ListingTypeId = publication.ListingTypeId ?? model.ListingTypeId;
     }
 
+    // Con SKU en la app, se publica lo que hay en Inventario.
+    var ownVariants = await _context.ProductVariants.AsNoTracking()
+        .Where(x => x.ProductId == product.Id && x.OrganizationId == organizationId && x.IsActive).ToListAsync();
+    if (ownVariants.Count > 0)
+    {
+        var reserve = Math.Max(0, await _context.AutomationSettings.AsNoTracking()
+            .Where(a => a.OrganizationId == organizationId).Select(a => a.StockReserve).FirstOrDefaultAsync());
+        model.Stock = MarketplaceSync.Services.Inventory.StockReserve.Publishable(ownVariants, reserve);
+    }
+
     if (!string.IsNullOrWhiteSpace(model.CategoryId))
     {
         try
@@ -902,6 +912,10 @@ public async Task<IActionResult> PublishToMercadoLibre(PublishToMercadoLibreRequ
 
     ValidateRequiredMercadoLibreAttributes(input);
 
+    // Con SKU en la app, las piezas salen de Inventario (se revisan más abajo), no del formulario.
+    if (await _context.ProductVariants.AnyAsync(x => x.ProductId == product.Id && x.OrganizationId == organizationId && x.IsActive))
+        ModelState.Remove(nameof(input.Stock));
+
     // Palabras prohibidas, datos de contacto o más de 60 caracteres: Mercado Libre lo rechaza o lo castiga.
     foreach (var issue in MarketplaceSync.Services.Ai.TitleQuality.Review(input.Title).Where(i => i.Blocks))
         ModelState.AddModelError(nameof(input.Title), issue.Message + $" Sugerencia: «{MarketplaceSync.Services.Ai.TitleQuality.Clean(input.Title)}».");
@@ -968,6 +982,30 @@ var token = await _context.MercadoLibreTokens
     var generalReserve = Math.Max(0, await _context.AutomationSettings.AsNoTracking()
         .Where(a => a.OrganizationId == organizationId).Select(a => a.StockReserve).FirstOrDefaultAsync());
 
+    // Un solo SKU sin atributos (los de "Qué comprar") es un producto simple, no una variante.
+    static bool IsPlainSku(ProductVariant variant) => string.IsNullOrWhiteSpace(variant.AttributesJson) || variant.AttributesJson.Trim() == "{}";
+    var singleSku = variants.Count == 1 && IsPlainSku(variants[0]) && publicationVariantLinks.Count == 0 ? variants[0] : null;
+    if (singleSku is null && variants.Any(IsPlainSku))
+    {
+        input.ErrorMessage = $"El SKU {variants.First(IsPlainSku).Sku} no dice en qué se distingue de los demás. Ponle un atributo en Variantes (por ejemplo COLOR=Rojo) o desactívalo.";
+        await PopulateMarketplaceAccountsAsync(input, organizationId);
+        await RepopulateMercadoLibreAttributeOptionsAsync(input);
+        return View(input);
+    }
+    if (variants.Count > 0)
+    {
+        // La app controla estas piezas: se publica lo que hay en Inventario.
+        input.Stock = MarketplaceSync.Services.Inventory.StockReserve.Publishable(variants, generalReserve);
+        ModelState.Remove(nameof(input.Stock));
+        if (input.Stock == 0 && !updatingExistingItem)
+        {
+            input.ErrorMessage = "Tu Inventario no tiene piezas para publicar de este producto. Recibe la compra o ajusta el stock y vuelve a intentar.";
+            await PopulateMarketplaceAccountsAsync(input, organizationId);
+            await RepopulateMercadoLibreAttributeOptionsAsync(input);
+            return View(input);
+        }
+    }
+
     Dictionary<string, object?> BuildPayload()
     {
         var payload = new Dictionary<string, object?>
@@ -981,10 +1019,16 @@ var token = await _context.MercadoLibreTokens
             ["pictures"] = string.IsNullOrWhiteSpace(input.ImageUrl)
                 ? Array.Empty<object>()
                 : new object[] { new { source = input.ImageUrl } },
-            ["attributes"] = BuildMercadoLibreAttributes(input)
+            ["attributes"] = singleSku is null
+                ? BuildMercadoLibreAttributes(input)
+                : BuildMercadoLibreAttributes(input)
+                    .Append(new { id = MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.SellerSkuId, value_name = singleSku.Sku })
+                    .ToArray()
         };
+        if (!updatingExistingItem)
+            payload["seller_custom_field"] = MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.PublishMark(product.Id);
 
-        if (variants.Count > 0)
+        if (variants.Count > 0 && singleSku is null)
         {
             var variantLinksById = publicationVariantLinks.ToDictionary(x => x.ProductVariantId);
             payload["variations"] = variants.Select(variant =>
@@ -1002,6 +1046,8 @@ var token = await _context.MercadoLibreTokens
                         .ToArray(),
                     ["price"] = variant.Price ?? input.Price,
                     ["available_quantity"] = MarketplaceSync.Services.Inventory.StockReserve.Publishable(variant, generalReserve),
+                    // SELLER_SKU es el que regresa en los pedidos; seller_custom_field es solo interno.
+                    ["attributes"] = new[] { new { id = MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.SellerSkuId, value_name = variant.Sku } },
                     ["seller_custom_field"] = variant.Sku
                 };
 
@@ -1024,6 +1070,25 @@ var token = await _context.MercadoLibreTokens
     var targetUrl = updatingExistingItem
         ? $"{_listingClient.ApiBase}/items/{Uri.EscapeDataString(publication!.ExternalItemId!)}"
         : $"{_listingClient.ApiBase}/items";
+    var publishGuard = HttpContext.RequestServices.GetRequiredService<MarketplaceSync.Services.MercadoLibre.PublishGuard>();
+    if (!updatingExistingItem)
+    {
+        publication ??= await GetOrCreateMarketplacePublicationAsync(product, token.MarketplaceAccountId);
+        var claim = await publishGuard.ClaimAsync(publication, organizationId, token.AccessToken);
+        if (claim.AlreadyPublished)
+        {
+            TempData["Success"] = claim.Message;
+            return RedirectToAction(nameof(Details), new { id = product.Id });
+        }
+        if (claim.Message is not null)
+        {
+            input.ErrorMessage = claim.Message;
+            await PopulateMarketplaceAccountsAsync(input, organizationId);
+            await RepopulateMercadoLibreAttributeOptionsAsync(input);
+            return View(input);
+        }
+    }
+
     var content = string.Empty;
     var autoFilledByRetry = new List<string>();
 
@@ -1036,10 +1101,31 @@ var token = await _context.MercadoLibreTokens
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
         request.Content = new StringContent(JsonSerializer.Serialize(BuildPayload()), Encoding.UTF8, "application/json");
 
-        using var response = await client.SendAsync(request);
-        content = await response.Content.ReadAsStringAsync();
-        if (response.IsSuccessStatusCode)
-            break;
+        int statusCode;
+        try
+        {
+            using var response = await client.SendAsync(request);
+            content = await response.Content.ReadAsStringAsync();
+            if (response.IsSuccessStatusCode)
+                break;
+            statusCode = (int)response.StatusCode;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogWarning(exception, "Mercado Libre did not confirm product {ProductId}.", product.Id);
+            statusCode = 0;
+        }
+
+        if (statusCode is 0 or >= 500)
+        {
+            // No se sabe si se creó: la marca se queda puesta y el siguiente intento lo verifica primero.
+            input.ErrorMessage = updatingExistingItem
+                ? "Mercado Libre no confirmó el cambio. Revisa la publicación y vuelve a intentar en unos minutos."
+                : MarketplaceSync.Services.MercadoLibre.PublishGuard.NotConfirmed;
+            await PopulateMarketplaceAccountsAsync(input, organizationId);
+            await RepopulateMercadoLibreAttributeOptionsAsync(input);
+            return View(input);
+        }
 
         _logger.LogWarning("Mercado Libre rejected product {ProductId} in {CategoryId} ({ListingType}), attempt {Attempt}: {Body}",
             product.Id, input.CategoryId, input.ListingTypeId, attempt, content.Length > 2000 ? content[..2000] : content);
@@ -1066,6 +1152,8 @@ var token = await _context.MercadoLibreTokens
             }
         }
 
+        if (!updatingExistingItem)
+            await publishGuard.ReleaseAsync(publication!);
         input.MercadoLibreRawError = content.Length > 4000 ? content[..4000] : content;
         // Lo que Mercado Libre reclamó se agrega al formulario y se marca para que se vea qué llenar.
         await PopulateMarketplaceAccountsAsync(input, organizationId);
@@ -1105,6 +1193,7 @@ var token = await _context.MercadoLibreTokens
     publication.Condition = input.Condition;
     publication.PublishedAt = DateTime.UtcNow;
     publication.IsPublished = true;
+    publication.PublishingStartedAt = null;
     publication.UpdatedAt = DateTime.UtcNow;
     publication.AttributesJson = JsonSerializer.Serialize(input.Attributes
         .Where(x => !string.IsNullOrWhiteSpace(x.ValueId) || !string.IsNullOrWhiteSpace(x.ValueName))
@@ -1130,12 +1219,15 @@ var token = await _context.MercadoLibreTokens
     if (!string.IsNullOrWhiteSpace(input.Description))
         product.Description = input.Description;
 
-    if (variants.Count > 0 && root.TryGetProperty("variations", out var returnedVariations) &&
+    if (variants.Count > 0 && singleSku is null && root.TryGetProperty("variations", out var returnedVariations) &&
         returnedVariations.ValueKind == JsonValueKind.Array)
     {
         var returnedBySku = returnedVariations.EnumerateArray()
-            .Where(x => x.TryGetProperty("seller_custom_field", out var skuElement) && skuElement.ValueKind == JsonValueKind.String)
-            .ToDictionary(x => x.GetProperty("seller_custom_field").GetString()!, StringComparer.OrdinalIgnoreCase);
+            .Select(x => (Variation: x, Sku: MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.ReadSellerSku(x) ??
+                (x.TryGetProperty("seller_custom_field", out var custom) && custom.ValueKind == JsonValueKind.String ? custom.GetString() : null)))
+            .Where(x => !string.IsNullOrWhiteSpace(x.Sku))
+            .GroupBy(x => x.Sku!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Variation, StringComparer.OrdinalIgnoreCase);
 
         foreach (var variant in variants)
         {

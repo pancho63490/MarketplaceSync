@@ -207,7 +207,21 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
                 // Publicación hecha fuera de la app: se vincula al producto con el mismo SKU o se importa.
                 Product? product = null;
                 MarketplacePublication? reusable = null;
-                if (sku != null && productBySku.TryGetValue(sku, out var productId))
+
+                // Se creó desde la app pero la respuesta se perdió: es la misma, no una nueva.
+                if (ReadString(item, "seller_custom_field") is { } mark && mark.StartsWith("MS-P", StringComparison.Ordinal) &&
+                    int.TryParse(mark.AsSpan(4), out var markedId))
+                {
+                    reusable = await _context.MarketplacePublications
+                        .Include(p => p.Product).ThenInclude(p => p.Variants)
+                        .Include(p => p.Variants)
+                        .FirstOrDefaultAsync(p => p.ProductId == markedId && p.Product.OrganizationId == organizationId &&
+                                                  p.Marketplace == "MercadoLibre" && p.MarketplaceAccountId == accountId &&
+                                                  (p.ExternalItemId == null || p.ExternalItemId == ""), cancellationToken);
+                    product = reusable?.Product;
+                }
+
+                if (reusable is null && sku != null && productBySku.TryGetValue(sku, out var productId))
                 {
                     var linked = await _context.Products
                         .Include(p => p.Variants)
@@ -226,6 +240,7 @@ public sealed class MercadoLibreListingSyncService : IMercadoLibreListingSyncSer
                 if (reusable is not null)
                 {
                     reusable.ExternalItemId = itemId;
+                    reusable.PublishingStartedAt = null;
                     publication = reusable;
                     byItemId[itemId] = publication;
                     imported++;

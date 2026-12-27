@@ -133,6 +133,7 @@ builder.Services.AddHttpClient(ClaudeClient.HttpClientName, client =>
 builder.Services.AddScoped<ClaudeClient>();
 builder.Services.AddScoped<IProductAiEnricherService, ClaudeProductAiEnricherService>();
 builder.Services.AddScoped<MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient>();
+builder.Services.AddScoped<MarketplaceSync.Services.MercadoLibre.PublishGuard>();
 builder.Services.AddScoped<IListingAutopilotService, ListingAutopilotService>();
 builder.Services.AddScoped<MarketplaceSync.Services.MercadoLibre.MercadoLibreItemEditorService>();
 builder.Services.AddScoped<MarketplaceSync.Services.Metrics.MetricsService>();

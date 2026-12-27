@@ -159,6 +159,9 @@ public sealed class MercadoLibreListingClient
     /// </summary>
     public const string SellerSkuId = "SELLER_SKU";
 
+    /// <summary>Marca interna (seller_custom_field) para reconocer una publicación creada desde la app.</summary>
+    public static string PublishMark(int productId) => $"MS-P{productId}";
+
     /// <summary>SKU guardado en una publicación o variación (null si no tiene).</summary>
     public static string? ReadSellerSku(JsonElement element)
     {
@@ -305,7 +308,8 @@ public sealed class MercadoLibreListingClient
         string? imageUrl,
         IReadOnlyList<SavedAttributeValue> attributes,
         string? description,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? publishMark = null)
     {
         var updating = !string.IsNullOrWhiteSpace(existingItemId);
         var payload = new Dictionary<string, object?>
@@ -332,6 +336,8 @@ public sealed class MercadoLibreListingClient
             payload["buying_mode"] = "buy_it_now";
             payload["condition"] = condition;
             payload["listing_type_id"] = listingTypeId;
+            if (publishMark is not null)
+                payload["seller_custom_field"] = publishMark;
         }
 
         var client = _httpClientFactory.CreateClient();
@@ -344,7 +350,12 @@ public sealed class MercadoLibreListingClient
         using var response = await client.SendAsync(request, cancellationToken);
         var content = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!response.IsSuccessStatusCode)
+        {
+            // Con un error del servidor no se sabe si la publicación se creó: quien llama debe verificar antes de reintentar.
+            if ((int)response.StatusCode >= 500)
+                throw new HttpRequestException($"Mercado Libre respondió HTTP {(int)response.StatusCode}.", null, response.StatusCode);
             return new ListingPublishResult(false, existingItemId, null, null, DescribeError(content), content);
+        }
 
         using var document = JsonDocument.Parse(content);
         var root = document.RootElement;

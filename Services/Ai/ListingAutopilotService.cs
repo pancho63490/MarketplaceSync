@@ -390,9 +390,28 @@ public sealed class ListingAutopilotService : IListingAutopilotService
                     product.ImageUrl,
                     attributes,
                     product.Description,
-                    cancellationToken);
+                    cancellationToken,
+                    MercadoLibreListingClient.PublishMark(product.Id));
 
-                var result = await PublishAsync();
+                var guard = _services.GetRequiredService<PublishGuard>();
+                var claim = await guard.ClaimAsync(publication, organizationId, accessToken, cancellationToken);
+                if (claim.Message is not null)
+                {
+                    missing.Add(claim.Message);
+                    return new AutopilotResult(product.Id, ready, publication.ExternalItemId is not null, publication.Permalink, done, missing, _claude.IsConfigured, enrichment.ProcessingEngine);
+                }
+
+                ListingPublishResult result;
+                try
+                {
+                    result = await PublishAsync();
+                }
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+                {
+                    _logger.LogWarning(exception, "Publishing product {ProductId} was not confirmed.", product.Id);
+                    missing.Add(PublishGuard.NotConfirmed);
+                    return new AutopilotResult(product.Id, ready, false, publication.Permalink, done, missing, _claude.IsConfigured, enrichment.ProcessingEngine);
+                }
 
                 // Mercado Libre pidió atributos que no venían en el esquema: se llenan y se reintenta una vez.
                 if (!result.Success && result.RawError is not null)
@@ -401,9 +420,19 @@ public sealed class ListingAutopilotService : IListingAutopilotService
                     if (added.Count > 0)
                     {
                         done.Add("Mercado Libre pidió más datos y los completé: " + string.Join(", ", added));
-                        result = await PublishAsync();
+                        try
+                        {
+                            result = await PublishAsync();
+                        }
+                        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+                        {
+                            _logger.LogWarning(exception, "Publishing product {ProductId} was not confirmed.", product.Id);
+                            missing.Add(PublishGuard.NotConfirmed);
+                            return new AutopilotResult(product.Id, ready, false, publication.Permalink, done, missing, _claude.IsConfigured, enrichment.ProcessingEngine);
+                        }
                     }
                 }
+                publication.PublishingStartedAt = null;
 
                 if (result.Success)
                 {

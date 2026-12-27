@@ -68,6 +68,12 @@ namespace MarketplaceSync.Web.Models.Marketplace
         public bool IsPublished { get; set; }
 
         /// <summary>
+        /// Se mandó crear en Mercado Libre y aún no se confirma (PublishGuard). Evita publicar dos veces lo mismo
+        /// por doble envío o porque la respuesta se perdió.
+        /// </summary>
+        public DateTime? PublishingStartedAt { get; set; }
+
+        /// <summary>
         /// Atributos elegidos para Mercado Libre (por la IA o por el usuario), como JSON:
         /// [{"Id":"BRAND","ValueId":null,"ValueName":"ACDelco"}].
         /// </summary>

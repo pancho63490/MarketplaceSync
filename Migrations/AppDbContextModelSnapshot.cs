@@ -1441,6 +1441,9 @@ namespace MarketplaceSync.Web.Migrations
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("PublishingStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("QualityActionsJson")
                         .HasMaxLength(4000)
                         .HasColumnType("character varying(4000)");
