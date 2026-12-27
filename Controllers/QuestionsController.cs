@@ -155,7 +155,7 @@ public sealed class QuestionsController : Controller
         var organizationId = await _organizationContext.RequireCurrentOrganizationIdAsync(cancellationToken);
         if (!_claude.IsConfigured)
         {
-            TempData["Warning"] = "La IA no está configurada. Agrega Anthropic__ApiKey en Render para recibir respuestas sugeridas.";
+            TempData["Warning"] = "La IA no está configurada. Agrega Anthropic__ApiKey en las variables del servidor para recibir respuestas sugeridas.";
             return RedirectToAction(nameof(Index));
         }
 

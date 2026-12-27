@@ -58,7 +58,7 @@ public sealed class AssistantController : Controller
             return Json(new
             {
                 configured = false,
-                reply = "Para usar el asistente agrega la variable `Anthropic__ApiKey` en Render (Environment) y vuelve a desplegar."
+                reply = "Para usar el asistente agrega la variable `Anthropic__ApiKey` en las variables del servidor y vuelve a desplegar."
             });
         }
 

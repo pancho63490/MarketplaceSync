@@ -11,7 +11,7 @@ public sealed record StampResult(bool Ok, string? Id, string? Uuid, string? Erro
 
 /// <summary>
 /// Cliente de Facturama, API Multiemisor (<c>api-lite</c>): el CSD de cada vendedor se sube desde la app y
-/// Facturama lo guarda (la app no guarda la llave privada). Credenciales en Render:
+/// Facturama lo guarda (la app no guarda la llave privada). Credenciales en las variables del servidor:
 /// <c>Facturama__User</c>, <c>Facturama__Password</c> y <c>Facturama__Sandbox=false</c> para producción.
 /// </summary>
 public sealed class FacturamaClient
@@ -163,7 +163,7 @@ public sealed class FacturamaClient
     {
         if (status == HttpStatusCode.Unauthorized)
             return content.Contains("missing_credentials")
-                ? "Faltan las credenciales de Facturama (Facturama__User y Facturama__Password en Render)."
+                ? "Faltan las credenciales de Facturama (Facturama__User y Facturama__Password en las variables del servidor)."
                 : "Facturama rechazó el usuario o la contraseña.";
         if (string.IsNullOrWhiteSpace(content))
             return "Facturama no respondió. Intenta de nuevo en un momento.";

@@ -9,7 +9,7 @@
     <div class="panel-head ad-head">
         <div>
             <h2 id="pk-title">@Html.Icon("package") Paquetes a El Paso</h2>
-            <p class="mb-0">@(configured ? "Se revisan solos cada 2 horas y te aviso por Telegram cuando salen a entrega o se entregan." : "Pega el número de guía y abre el rastreo con un clic. Para que se actualicen solos y te avise por Telegram, agrega Tracking17__ApiKey (17TRACK) en Render.")</p>
+            <p class="mb-0">@(configured ? "Se revisan solos cada 2 horas y te aviso por Telegram cuando salen a entrega o se entregan." : "Pega el número de guía y abre el rastreo con un clic. Para que se actualicen solos y te avise por Telegram, agrega Tracking17__ApiKey (17TRACK) en las variables del servidor.")</p>
         </div>
         @if (configured && packages.Any(p => p.Status != "Delivered"))
         {

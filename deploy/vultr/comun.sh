@@ -1,0 +1,18 @@
+# shellcheck shell=bash
+# Funciones compartidas por los scripts de esta carpeta.
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[1]}")")" || exit 1
+fallar() { echo "✗ $*" >&2; exit 1; }
+valor() { sed -n "s/^$1=//p" .env | tail -1; }
+sql() { docker compose exec -T database psql -U postgres -d marketplacesync -v ON_ERROR_STOP=1 -Atq "$@"; }
+esperar_base() {
+  docker compose up -d database || fallar "No arrancó la base de datos."
+  for _ in $(seq 60); do docker compose exec -T database pg_isready -U postgres -d marketplacesync >/dev/null 2>&1 && return; sleep 2; done
+  fallar "La base de datos no respondió."
+}
+esperar_app() {
+  for _ in $(seq 60); do
+    curl -fs -o /dev/null "http://127.0.0.1:$(p=$(valor PUERTO_LOCAL); echo "${p:-8090}")/Account/Login" && return
+    sleep 3
+  done
+  docker compose logs --tail 40 app; fallar "La app no respondió. Arriba está el motivo."
+}

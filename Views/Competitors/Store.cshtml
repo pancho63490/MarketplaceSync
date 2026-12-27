@@ -27,7 +27,7 @@
     </div>
 </header>
 
-@if (!Model.AiConfigured) { <div class="alert alert-warning">Copiar con el agente necesita IA: agrega <code>Anthropic__ApiKey</code> en Render.</div> }
+@if (!Model.AiConfigured) { <div class="alert alert-warning">Copiar con el agente necesita IA: agrega <code>Anthropic__ApiKey</code> en las variables del servidor.</div> }
 @if (!string.IsNullOrWhiteSpace(Model.Error)) { <div class="alert alert-warning">@Model.Error</div> }
 @if (!Model.Live)
 {

@@ -77,7 +77,7 @@ public sealed class AutomationController : Controller
         TempData["Success"] = !enabled ? "Respuestas automáticas apagadas: todas las preguntas pasan por ti."
             : settings.AutoAnswerTopics.Length == 0 ? "Prendidas, pero sin temas elegidos: ninguna se responderá sola."
             : _claude.IsConfigured ? "Listo: las preguntas nuevas de esos temas se responden solas."
-            : "Guardado. Para responder solas hace falta la IA (Anthropic__ApiKey en Render).";
+            : "Guardado. Para responder solas hace falta la IA (Anthropic__ApiKey en las variables del servidor).";
         return RedirectToAction(nameof(Index));
     }
 

@@ -67,7 +67,7 @@ public sealed class HealthMonitorService
                 problems.Add(new($"ml-orders-error:{account.Id}", $"Los pedidos de {name} no se están sincronizando", Short(syncError, 200), "/Orders"));
             else if (account.LastOrdersSyncAt is { } last && now - last > OrdersSyncLimit)
                 problems.Add(new($"ml-orders-stale:{account.Id}", $"Los pedidos de {name} no se actualizan desde hace {Hours(now - last)}",
-                    "Puede que el servidor se haya dormido (plan gratis de Render) o que Mercado Libre no responda.", "/Orders"));
+                    "Puede que el servidor esté apagado o que Mercado Libre no responda.", "/Orders"));
             else
                 checks.Add(new($"Pedidos ({name})", true, account.LastOrdersSyncAt is { } at ? $"Actualizados hace {Minutes(now - at)}" : "Pendiente la primera sincronización"));
         }
@@ -116,14 +116,14 @@ public sealed class HealthMonitorService
         // 4) Llaves que faltan para lo que sí se usa.
         var claude = _services.GetRequiredService<MarketplaceSync.Services.Ai.ClaudeClient>();
         if (!claude.IsConfigured)
-            problems.Add(new("ai-key", "La IA está apagada", "Falta Anthropic__ApiKey en Render: no hay respuestas sugeridas, títulos, atributos ni asistente.", null));
+            problems.Add(new("ai-key", "La IA está apagada", "Falta Anthropic__ApiKey en las variables del servidor: no hay respuestas sugeridas, títulos, atributos ni asistente.", null));
         else
             checks.Add(new("IA", true, "Configurada"));
 
         var invoicing = await _context.InvoicingSettings.AsNoTracking().FirstOrDefaultAsync(s => s.OrganizationId == org, cancellationToken);
         var facturama = _services.GetRequiredService<MarketplaceSync.Services.Invoicing.FacturamaClient>();
         if (invoicing?.CsdUploadedAt is not null && !facturama.IsConfigured)
-            problems.Add(new("facturama-key", "Facturama no está configurado", "Subiste tu CSD pero faltan Facturama__User y Facturama__Password en Render: no se puede timbrar.", "/Invoices/Settings"));
+            problems.Add(new("facturama-key", "Facturama no está configurado", "Subiste tu CSD pero faltan Facturama__User y Facturama__Password en las variables del servidor: no se puede timbrar.", "/Invoices/Settings"));
         else if (invoicing?.CsdUploadedAt is not null)
             checks.Add(new("Facturación", true, facturama.IsSandbox ? "Lista (modo de pruebas)" : "Lista"));
 

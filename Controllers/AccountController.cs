@@ -33,8 +33,9 @@ namespace MarketplaceSync.Web.Controllers
         }
 
         [HttpGet]
-        public IActionResult Login(string? returnUrl = null)
+        public async Task<IActionResult> Login(string? returnUrl = null)
         {
+            ViewData["RegistrationOpen"] = await RegistrationOpenAsync();
             return View(new LoginViewModel
             {
                 ReturnUrl = returnUrl
@@ -68,15 +69,29 @@ namespace MarketplaceSync.Web.Controllers
         }
 
         [HttpGet]
-        public IActionResult Register()
+        public async Task<IActionResult> Register()
         {
+            if (!await RegistrationOpenAsync())
+                return RegistrationClosed();
             return View(new RegisterViewModel());
+        }
+
+        /// <summary>App privada: solo se crea la primera cuenta, salvo que el servidor abra el registro (Registration__Open=true).</summary>
+        private Task<bool> RegistrationOpenAsync() => MarketplaceSync.Services.Auth.RegistrationPolicy.IsOpenAsync(
+            _context, HttpContext.RequestServices.GetRequiredService<IConfiguration>());
+
+        private IActionResult RegistrationClosed()
+        {
+            TempData["Error"] = "Esta app es privada y ya tiene dueño. Inicia sesión con tu cuenta.";
+            return RedirectToAction(nameof(Login));
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Register(RegisterViewModel model)
         {
+            if (!await RegistrationOpenAsync())
+                return RegistrationClosed();
             if (!ModelState.IsValid)
                 return View(model);
 
@@ -199,7 +214,7 @@ namespace MarketplaceSync.Web.Controllers
             }
 
             await _signInManager.SignOutAsync();
-            TempData["Success"] = "Contraseña cambiada. Entra con la nueva y quita PasswordRecovery__Email en Render.";
+            TempData["Success"] = "Contraseña cambiada. Entra con la nueva y quita PasswordRecovery__Email de las variables del servidor.";
             return RedirectToAction(nameof(Login));
         }
 

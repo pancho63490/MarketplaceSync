@@ -116,7 +116,7 @@ public sealed class PhotoStudioService
         if (string.IsNullOrWhiteSpace(product.ImageUrl))
             return new(null, "Este producto no tiene foto.");
         if (!ToolAvailable)
-            return new(null, "El servidor no tiene ImageMagick instalado. Vuelve a desplegar en Render (el Dockerfile ya lo instala).");
+            return new(null, "El servidor no tiene ImageMagick instalado. Vuelve a desplegar la app (el Dockerfile ya lo instala).");
 
         var accountId = await AccountForAsync(org, product, cancellationToken);
         if (accountId is null)
@@ -152,7 +152,7 @@ public sealed class PhotoStudioService
         if (check == "busy" || (check == "small" && background is null))
         {
             if (RemoveBgKey is null)
-                return new(null, "El fondo tiene cosas y no se puede limpiar solo. Agrega en Render la clave RemoveBg__ApiKey (remove.bg) o cambia la foto por una con fondo liso.");
+                return new(null, "El fondo tiene cosas y no se puede limpiar solo. Agrega en las variables del servidor la clave RemoveBg__ApiKey (remove.bg) o cambia la foto por una con fondo liso.");
             var (cut, error) = await RemoveBackgroundAsync(source, cancellationToken);
             if (cut is null)
                 return new(null, error);
@@ -384,7 +384,7 @@ public sealed class PhotoStudioService
         return (null, (int)response.StatusCode switch
         {
             402 => "remove.bg dice que ya no tienes créditos. Recarga en remove.bg o arregla la foto a mano.",
-            401 or 403 => "La clave de remove.bg no es válida. Revísala en Render (RemoveBg__ApiKey).",
+            401 or 403 => "La clave de remove.bg no es válida. Revísala en las variables del servidor (RemoveBg__ApiKey).",
             429 => "remove.bg está saturado; intenta en un minuto.",
             _ => "remove.bg no pudo quitar el fondo de esta foto (" + (int)response.StatusCode + ")."
         });

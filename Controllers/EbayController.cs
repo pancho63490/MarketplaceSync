@@ -33,7 +33,9 @@ namespace MarketplaceSync.Web.Controllers
                     "eBay account deletion notifications are not configured.");
             }
 
-            var endpoint = "https://marketplacesync.onrender.com/Ebay/MarketplaceAccountDeletion";
+            // Debe ser exactamente la dirección registrada en eBay.
+            var publicUrl = _configuration["App:PublicUrl"] is { Length: > 0 } configured ? configured.TrimEnd('/') : "https://marketplacesync.onrender.com";
+            var endpoint = publicUrl + "/Ebay/MarketplaceAccountDeletion";
 
             var valueToHash = challengeCode + verificationToken + endpoint;
 

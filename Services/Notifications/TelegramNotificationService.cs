@@ -99,7 +99,7 @@ public sealed partial class TelegramNotificationService
         var settings = await GetOrCreateSettingsAsync(organizationId, cancellationToken);
         var token = TokenFor(settings);
 
-        // Con el token en Render basta con conocer el nombre del bot una vez.
+        // Con el token en las variables del servidor basta con conocer el nombre del bot una vez.
         if (token is not null && string.IsNullOrWhiteSpace(settings.TelegramBotUsername))
         {
             try

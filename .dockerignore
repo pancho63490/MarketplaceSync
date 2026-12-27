@@ -5,3 +5,9 @@ obj/
 Dockerfile
 docker-compose*
 README.md
+.env
+.env.*
+**/*.env
+tests/
+deploy/
+_prueba_local/

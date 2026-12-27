@@ -1,0 +1,59 @@
+# MarketplaceSync en tu servidor (Vultr): app, base de datos y HTTPS.
+name: marketplacesync
+
+services:
+  database:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: marketplacesync
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Falta POSTGRES_PASSWORD en .env}
+    volumes:
+      - datos:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d marketplacesync"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging: &logs
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+
+  app:
+    build: ../..
+    image: marketplacesync:servidor
+    restart: unless-stopped
+    # Tus llaves (Mercado Libre, eBay, Claude…). No se suben a GitHub.
+    env_file: app.env
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:10000
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      ConnectionStrings__DefaultConnection: Host=database;Database=marketplacesync;Username=postgres;Password=${POSTGRES_PASSWORD}
+      App__PublicUrl: https://${DOMINIO:?Falta DOMINIO en .env}
+      MercadoLibre__RedirectUri: https://${DOMINIO}/MercadoLibre/Callback
+    ports:
+      # Solo desde el propio servidor; hacia internet se entra por HTTPS.
+      - "127.0.0.1:${PUERTO_LOCAL:-8090}:10000"
+    depends_on:
+      database:
+        condition: service_healthy
+    logging: *logs
+
+  # Certificado HTTPS automático. Si ya usas Nginx, deja COMPOSE_PROFILES vacío en .env.
+  web:
+    image: caddy:2-alpine
+    profiles: [caddy]
+    restart: unless-stopped
+    environment:
+      DOMINIO: ${DOMINIO}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificados:/data
+    depends_on: [app]
+    logging: *logs
+
+volumes:
+  datos:
+  certificados:

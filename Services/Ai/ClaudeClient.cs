@@ -162,7 +162,7 @@ public sealed class ClaudeClient
     {
         var apiKey = ApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
-            return (false, "No hay clave: agrega Anthropic__ApiKey en Render (Environment) y vuelve a desplegar.");
+            return (false, "No hay clave: agrega Anthropic__ApiKey en las variables del servidor y vuelve a desplegar.");
 
         var version = _configuration["Anthropic:Version"];
         if (string.IsNullOrWhiteSpace(version))
@@ -206,13 +206,13 @@ public sealed class ClaudeClient
 
                 var status = (int)response.StatusCode;
                 if (status == 401 || type == "authentication_error")
-                    return (false, "La clave no es válida. Crea una en platform.claude.com → Settings → API Keys (empieza con sk-ant-api) y ponla en Render.");
+                    return (false, "La clave no es válida. Crea una en platform.claude.com → Settings → API Keys (empieza con sk-ant-api) y ponla en las variables del servidor.");
                 if (message is not null && message.Contains("credit", StringComparison.OrdinalIgnoreCase))
                     return (false, "La clave sirve, pero tu cuenta no tiene saldo. Carga créditos en la Consola (Billing).");
                 if (status == 403 || type == "permission_error")
                     return (false, "La clave no tiene permiso para usar la API. Revisa la organización de la clave en la Consola.");
                 if (status == 404 || type == "not_found_error")
-                    return (false, $"La clave sirve, pero el modelo {model} no está disponible para tu cuenta. Cambia Anthropic__Model o Anthropic__AgentModel en Render.");
+                    return (false, $"La clave sirve, pero el modelo {model} no está disponible para tu cuenta. Cambia Anthropic__Model o Anthropic__AgentModel en las variables del servidor.");
                 if (status == 429)
                     return (false, "La clave sirve, pero llegaste al límite de uso. Revisa los límites en la Consola o espera unos minutos.");
                 return (false, $"Claude respondió con un error ({status}). Intenta de nuevo en unos minutos.");

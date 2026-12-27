@@ -160,7 +160,7 @@ public sealed class ImportAgentService
             {
                 if (!_claude.IsConfigured)
                 {
-                    await FinishAsync(run, AgentRunStatus.Skipped, "Los encargos necesitan IA: agrega Anthropic__ApiKey en Render.", cancellationToken);
+                    await FinishAsync(run, AgentRunStatus.Skipped, "Los encargos necesitan IA: agrega Anthropic__ApiKey en las variables del servidor.", cancellationToken);
                     return run;
                 }
                 await RunAgentLoopAsync(run, settings, MaxPerRequest, cancellationToken);
@@ -188,7 +188,7 @@ public sealed class ImportAgentService
                 run.Imported = result.Prepared;
                 await FinishAsync(run, AgentRunStatus.Done,
                     $"Sin IA configurada: se prepararon {result.Prepared} con la regla de más demanda y ganancia. " +
-                    "Agrega Anthropic__ApiKey en Render para que el agente revise cada producto.", cancellationToken);
+                    "Agrega Anthropic__ApiKey en las variables del servidor para que el agente revise cada producto.", cancellationToken);
                 return run;
             }
 
@@ -553,7 +553,7 @@ public sealed class ImportAgentService
         if (string.IsNullOrWhiteSpace(query))
             return "Falta la búsqueda.";
         if (!_ebay.IsConfigured)
-            return "eBay no está configurado (faltan Ebay__ClientId y Ebay__ClientSecret en Render). Dile al vendedor en el resumen.";
+            return "eBay no está configurado (faltan Ebay__ClientId y Ebay__ClientSecret en las variables del servidor). Dile al vendedor en el resumen.";
         var hits = await _ebay.SearchItemsAsync(query, Math.Clamp(limit, 1, 20), cancellationToken);
         if (hits.Count == 0)
             return "Sin resultados nuevos de precio fijo en eBay para esa búsqueda.";

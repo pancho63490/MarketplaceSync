@@ -130,7 +130,7 @@ public sealed class AgentController : Controller
         }
         if (!_claude.IsConfigured)
         {
-            TempData["Error"] = "Los encargos necesitan IA: agrega Anthropic__ApiKey en Render.";
+            TempData["Error"] = "Los encargos necesitan IA: agrega Anthropic__ApiKey en las variables del servidor.";
             return RedirectToAction(nameof(Index));
         }
         if (request.Length > 500) request = request[..500];

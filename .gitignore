@@ -14,3 +14,9 @@ appsettings.Local.json
 .env
 .env.*
 !.env.example
+
+# Llaves y respaldos del servidor
+deploy/**/app.env
+deploy/**/.env
+deploy/**/respaldos/
+_prueba_local/

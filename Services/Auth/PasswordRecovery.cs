@@ -34,7 +34,7 @@ public sealed class PasswordRecoveryService : IHostedService
         {
             using var scope = _scopes.CreateScope();
             var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
-            if (await CreateLinkAsync(users, email, _configuration["RENDER_EXTERNAL_URL"]) is { } link)
+            if (await CreateLinkAsync(users, email, _configuration["App:PublicUrl"] ?? _configuration["RENDER_EXTERNAL_URL"]) is { } link)
                 _logger.LogWarning(
                     "RECUPERAR CONTRASEÑA: abre este enlace en la próxima hora (sirve una sola vez) y después quita PasswordRecovery__Email: {Link}",
                     link);
@@ -84,7 +84,7 @@ public sealed class SpanishIdentityErrorDescriber : IdentityErrorDescriber
 {
     private static IdentityError Error(string code, string description) => new() { Code = code, Description = description };
 
-    public override IdentityError InvalidToken() => Error(nameof(InvalidToken), "Este enlace ya se usó o venció. Reinicia la app en Render para obtener uno nuevo.");
+    public override IdentityError InvalidToken() => Error(nameof(InvalidToken), "Este enlace ya se usó o venció. Reinicia la app para obtener uno nuevo.");
     public override IdentityError DuplicateUserName(string userName) => Error(nameof(DuplicateUserName), "Ya existe una cuenta con ese correo.");
     public override IdentityError DuplicateEmail(string email) => Error(nameof(DuplicateEmail), "Ya existe una cuenta con ese correo.");
     public override IdentityError PasswordTooShort(int length) => Error(nameof(PasswordTooShort), $"La contraseña debe tener al menos {length} caracteres.");

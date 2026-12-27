@@ -1,0 +1,4 @@
+{$DOMINIO} {
+	encode gzip
+	reverse_proxy {$APP_DESTINO:app:10000}
+}

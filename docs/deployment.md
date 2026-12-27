@@ -2,6 +2,10 @@
 
 MarketplaceSync does not store production credentials in the repository. Configure secrets in Render (or the selected hosting platform) as environment variables.
 
+## Own server (Vultr)
+
+See `deploy/vultr/LEEME.md`. Registration closes after the first account unless `Registration__Open=true`. `App__PublicUrl` is the public HTTPS address used for the eBay endpoint and password links.
+
 ## Forgotten password
 
 1. In Render → Environment, add `PasswordRecovery__Email` with the account email and save (the service restarts).

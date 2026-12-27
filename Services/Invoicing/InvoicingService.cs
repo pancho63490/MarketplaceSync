@@ -122,7 +122,7 @@ public sealed class InvoicingService
     public List<string> MissingSetup(InvoicingSettings settings)
     {
         var missing = new List<string>();
-        if (!_facturama.IsConfigured) missing.Add("las credenciales de Facturama en Render");
+        if (!_facturama.IsConfigured) missing.Add("las credenciales de Facturama en las variables del servidor");
         if (string.IsNullOrWhiteSpace(settings.IssuerRfc)) missing.Add("tu RFC");
         if (string.IsNullOrWhiteSpace(settings.IssuerName)) missing.Add("tu nombre como en la Constancia");
         if (string.IsNullOrWhiteSpace(settings.FiscalRegime)) missing.Add("tu régimen fiscal");

@@ -150,7 +150,7 @@ public sealed class CompetitorsController : Controller
             return NotFound();
         if (!_claude.IsConfigured)
         {
-            TempData["Error"] = "Copiar con el agente necesita IA: agrega Anthropic__ApiKey en Render.";
+            TempData["Error"] = "Copiar con el agente necesita IA: agrega Anthropic__ApiKey en las variables del servidor.";
             return RedirectToAction(nameof(Store), new { id });
         }
         var request = $"Copia lo que conviene de la tienda {store.Nickname} (vendedor_id {store.SellerId})" +
@@ -172,7 +172,7 @@ public sealed class CompetitorsController : Controller
             return NotFound();
         if (!_claude.IsConfigured)
         {
-            TempData["Error"] = "Necesita IA: agrega Anthropic__ApiKey en Render.";
+            TempData["Error"] = "Necesita IA: agrega Anthropic__ApiKey en las variables del servidor.";
             return RedirectToAction(nameof(Store), new { id });
         }
         var t = title.Length > 200 ? title[..200] : title;

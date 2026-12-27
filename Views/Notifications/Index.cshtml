@@ -37,7 +37,7 @@
                     @if (step > 1)
                     {
                         <p class="text-muted mb-0">
-                            Bot <strong>@@@Model.BotUsername</strong> conectado@(Model.TokenFromEnvironment ? " (configurado en Render)" : "").
+                            Bot <strong>@@@Model.BotUsername</strong> conectado@(Model.TokenFromEnvironment ? " (configurado en las variables del servidor)" : "").
                         </p>
                     }
                     else
@@ -54,7 +54,7 @@
                                 <input id="token" name="token" type="password" class="form-control" autocomplete="off" spellcheck="false" placeholder="123456789:AAH…" required />
                                 <button type="submit" class="btn btn-primary">@Html.Icon("link") Conectar bot</button>
                             </div>
-                            <div class="form-text">El token no se vuelve a mostrar. Si prefieres, guárdalo en Render como <code>Telegram__BotToken</code>.</div>
+                            <div class="form-text">El token no se vuelve a mostrar. Si prefieres, guárdalo en las variables del servidor como <code>Telegram__BotToken</code>.</div>
                         </form>
                     }
                 </div>

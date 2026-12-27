@@ -37,7 +37,10 @@
         </form>
 
         <p class="auth-switch"><a asp-controller="Account" asp-action="ForgotPassword">¿Olvidaste tu contraseña?</a></p>
-        <p class="auth-switch">¿Todavía no tienes cuenta? <a asp-controller="Account" asp-action="Register">Crea una</a></p>
+        @if (ViewData["RegistrationOpen"] is true)
+        {
+            <p class="auth-switch">¿Todavía no tienes cuenta? <a asp-controller="Account" asp-action="Register">Crea una</a></p>
+        }
     </section>
 
     <partial name="_AuthAside" />
