@@ -12,6 +12,7 @@ using MarketplaceSync.Services.Monitor;
 using MarketplaceSync.Services.Purchasing;
 using MarketplaceSync.Web.Services.Tenancy;
 using Hangfire.PostgreSql;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -78,6 +79,12 @@ if (int.TryParse(renderPort, out var port))
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(databaseConnectionString));
+
+// Las llaves de la sesión viven en la base: el disco del servidor se borra en cada despliegue o reinicio.
+builder.Services.AddDataProtection().SetApplicationName("MarketplaceSync");
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IConfigureOptions<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>>(services =>
+    new Microsoft.Extensions.Options.ConfigureOptions<Microsoft.AspNetCore.DataProtection.KeyManagement.KeyManagementOptions>(options =>
+        options.XmlRepository = new DatabaseKeyRepository(services.GetRequiredService<IServiceScopeFactory>())));
 
 builder.Services.AddIdentity<IdentityUser, IdentityRole>()
     .AddEntityFrameworkStores<AppDbContext>()

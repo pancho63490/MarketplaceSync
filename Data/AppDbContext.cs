@@ -59,6 +59,7 @@ namespace MarketplaceSync.Web.Data
         public DbSet<MarketplaceSync.Web.Models.PostSale.MessageTemplate> MessageTemplates { get; set; }
         public DbSet<MarketplaceSync.Web.Models.PostSale.OrderClaim> OrderClaims { get; set; }
         public DbSet<MarketplaceSync.Web.Models.Agents.AgentStep> AgentSteps { get; set; }
+        public DbSet<DataProtectionKey> DataProtectionKeys { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
         {
