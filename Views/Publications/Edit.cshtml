@@ -55,10 +55,10 @@
                     <div class="panel-head"><h2 id="pe-basic">Lo básico</h2></div>
                     <div class="panel-body pe-fields">
                         <div class="pe-field pe-wide">
-                            <label for="Title" class="form-label">Título</label>
+                            <label for="Title" class="form-label">@(item.UsesFamily ? "Nombre del producto" : "Título")</label>
                             <input id="Title" name="Title" class="form-control" maxlength="60" value="@item.Title" @(item.CanEditTitle ? "" : "readonly") />
                             <div class="form-text d-flex justify-content-between gap-2">
-                                <span>@(item.CanEditTitle ? "Producto + marca + modelo + años. Sin “envío gratis” ni signos." : "Mercado Libre no deja cambiar el título porque ya tiene ventas. Puedes mejorar la ficha técnica y la descripción.")</span>
+                                <span>@(item.CanEditTitle ? (item.UsesFamily ? "Mercado Libre arma el título con este nombre y los atributos." : "Producto + marca + modelo + años. Sin “envío gratis” ni signos.") : "Mercado Libre no deja cambiar el título porque ya tiene ventas. Puedes mejorar la ficha técnica y la descripción.")</span>
                                 <span id="titleCount" class="text-nowrap">@item.Title.Length/60</span>
                             </div>
                             @{

@@ -111,6 +111,47 @@ public sealed class PublishTests
         Assert.Null((await ClaimAsync(shop, Found())).Message);
     }
 
+    private static readonly object FamilyRejection = new
+    {
+        cause = new[] { new { department = "items", cause_id = 369, type = "error", code = "body.required_fields", message = "The body does not contains some or none of the following properties [family_name]" } },
+        message = "body.required_fields", error = "validation_error", status = 400
+    };
+
+    [Fact]
+    public async Task Si_la_cuenta_usa_el_formato_nuevo_se_reenvia_con_family_name_y_sin_title()
+    {
+        var http = new FakeHttp(request => request.Body.Contains("family_name")
+            ? (HttpStatusCode.Created, new { id = "MLM1", status = "active" })
+            : (HttpStatusCode.BadRequest, FamilyRejection));
+        var result = await Client(http).PublishSimpleItemAsync("t", null, "Calaveras Vland Jetta Mk6", "MLM4862", 1200m, 2, "new", "gold_pro", null,
+            Array.Empty<SavedAttributeValue>(), null);
+        Assert.True(result.Success);
+        Assert.Equal(2, http.Calls.Count);
+        Assert.Contains("\"family_name\":\"Calaveras Vland Jetta Mk6\"", http.Calls[1].Body);
+        Assert.DoesNotContain("\"title\"", http.Calls[1].Body);
+    }
+
+    [Fact]
+    public async Task Si_tampoco_acepta_el_nombre_no_se_queda_reintentando()
+    {
+        var http = new FakeHttp(_ => (HttpStatusCode.BadRequest, FamilyRejection));
+        var result = await Client(http).PublishSimpleItemAsync("t", null, "Balatas", "MLM4862", 1200m, 2, "new", "gold_pro", null, Array.Empty<SavedAttributeValue>(), null);
+        Assert.False(result.Success);
+        Assert.Equal(2, http.Calls.Count);
+        Assert.Contains("nombre del producto", result.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("Balatas Viejas", true)]
+    [InlineData("Balatas", false)]
+    public async Task Al_actualizar_una_publicacion_nueva_nunca_se_manda_title(string current, bool sendsName)
+    {
+        var http = new FakeHttp(_ => (HttpStatusCode.OK, new { id = "MLM1", status = "active", title = "Balatas Rojo", family_name = current }));
+        Assert.True((await Client(http).PublishSimpleItemAsync("t", "MLM1", "Balatas", "MLM4862", 1200m, 2, "new", "gold_pro", null, Array.Empty<SavedAttributeValue>(), null)).Success);
+        Assert.DoesNotContain("\"title\"", http.Calls[^1].Body);
+        Assert.Equal(sendsName, http.Calls[^1].Body.Contains("family_name"));
+    }
+
     [Fact]
     public async Task Producto_simple_lleva_SKU_y_marca_y_un_error_del_servidor_no_cuenta_como_rechazo()
     {

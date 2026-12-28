@@ -293,6 +293,45 @@ public sealed class MercadoLibreListingClient
             : "Ese código de barras no es válido (el último dígito no cuadra). Vuelve a escanearlo o cópialo con cuidado.";
     }
 
+    // ── Formato nuevo de Mercado Libre (User Products, etiqueta user_product_seller) ──
+    // La cuenta manda family_name en lugar de title (Mercado Libre arma el título con la familia y los atributos)
+    // y ya no acepta el arreglo variations: cada variante es su propia publicación.
+
+    /// <summary>El rechazo dice que la cuenta ya usa el formato nuevo. Con ese rechazo no se creó nada: se puede reenviar.</summary>
+    public static bool NeedsFamilyName(string content, IDictionary<string, object?> payload) =>
+        !payload.ContainsKey("family_name") && content.Contains("family_name", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Cambia el envío al formato nuevo: el título pasa a ser el nombre de la familia.</summary>
+    public static void UseFamilyName(IDictionary<string, object?> payload)
+    {
+        if (payload.Remove("title", out var title))
+            payload["family_name"] = title;
+    }
+
+    /// <summary>Nombre que puso el vendedor: el de la familia si la publicación usa el formato nuevo; si no, el título.</summary>
+    public static string? ReadSellerTitle(JsonElement item) =>
+        ReadFamilyName(item) ?? (item.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.String ? title.GetString() : null);
+
+    public static string? ReadFamilyName(JsonElement item) =>
+        item.TryGetProperty("family_name", out var family) && family.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(family.GetString())
+            ? family.GetString() : null;
+
+    /// <summary>Al actualizar: una publicación del formato nuevo no acepta title; su nombre solo se manda si cambió.</summary>
+    public async Task AdaptUpdateAsync(string accessToken, string itemId, IDictionary<string, object?> payload, CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{ApiBase}/items/{Uri.EscapeDataString(itemId)}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using var response = await _httpClientFactory.CreateClient().SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+            return;
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        if (ReadFamilyName(document.RootElement) is not { } family)
+            return;
+        UseFamilyName(payload);
+        if (payload.TryGetValue("family_name", out var name) && string.Equals(name as string, family, StringComparison.Ordinal))
+            payload.Remove("family_name");
+    }
+
     /// <summary>
     /// Crea (POST) o actualiza (PUT) un artículo sin variaciones y después guarda la descripción.
     /// </summary>
@@ -341,14 +380,28 @@ public sealed class MercadoLibreListingClient
         }
 
         var client = _httpClientFactory.CreateClient();
-        using var request = new HttpRequestMessage(
-            updating ? HttpMethod.Put : HttpMethod.Post,
-            updating ? $"{ApiBase}/items/{Uri.EscapeDataString(existingItemId!)}" : $"{ApiBase}/items");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        async Task<HttpResponseMessage> SendAsync()
+        {
+            using var request = new HttpRequestMessage(
+                updating ? HttpMethod.Put : HttpMethod.Post,
+                updating ? $"{ApiBase}/items/{Uri.EscapeDataString(existingItemId!)}" : $"{ApiBase}/items");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            return await client.SendAsync(request, cancellationToken);
+        }
 
-        using var response = await client.SendAsync(request, cancellationToken);
+        if (updating)
+            await AdaptUpdateAsync(accessToken, existingItemId!, payload, cancellationToken);
+        var response = await SendAsync();
         var content = await response.Content.ReadAsStringAsync(cancellationToken);
+        if ((int)response.StatusCode is >= 400 and < 500 && NeedsFamilyName(content, payload))
+        {
+            UseFamilyName(payload);
+            response.Dispose();
+            response = await SendAsync();
+            content = await response.Content.ReadAsStringAsync(cancellationToken);
+        }
+        using var final = response;
         if (!response.IsSuccessStatusCode)
         {
             // Con un error del servidor no se sabe si la publicación se creó: quien llama debe verificar antes de reintentar.
@@ -542,6 +595,10 @@ public sealed class MercadoLibreListingClient
             else if (lower.Contains("gtin") && (lower.Contains("invalid") || lower.Contains("inválid") || lower.Contains("not valid")))
             {
                 messages.Add("Mercado Libre no reconoce ese código de barras. Revisa que sea el de la etiqueta del producto (no el de la caja de envío).");
+            }
+            else if (lower.Contains("family_name"))
+            {
+                messages.Add("Mercado Libre no aceptó el nombre del producto. Usa un nombre general de hasta 60 caracteres, con producto, marca y modelo.");
             }
             else if (lower.Contains("title") && (lower.Contains("length") || lower.Contains("long")))
             {

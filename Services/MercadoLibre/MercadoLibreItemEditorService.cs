@@ -45,6 +45,9 @@ public sealed record ItemDetails(
     string? AccountName)
 {
     /// <summary>Mercado Libre solo deja cambiar el título mientras la publicación no tenga ventas.</summary>
+    /// <summary>Publicación del formato nuevo: se edita el nombre de la familia y Mercado Libre arma el título.</summary>
+    public bool UsesFamily { get; init; }
+
     public bool CanEditTitle => SoldQuantity == 0;
     public bool IsClosed => Status == "closed";
     public bool HasVariations => Variations.Count > 0;
@@ -213,7 +216,7 @@ public sealed class MercadoLibreItemEditorService
             publication.Id,
             publication.ProductId,
             publication.ExternalItemId!,
-            Str(root, "title") ?? publication.Product.Title ?? string.Empty,
+            MercadoLibreListingClient.ReadSellerTitle(root) ?? publication.Product.Title ?? string.Empty,
             Dec(root, "price") ?? publication.Price ?? 0,
             Int(root, "available_quantity") ?? 0,
             Int(root, "sold_quantity") ?? 0,
@@ -235,7 +238,7 @@ public sealed class MercadoLibreItemEditorService
             DateTime.TryParse(Str(root, "last_updated"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var lu) ? lu : null,
             appVariants.Count > 0,
             appVariants.Count > 0 ? appVariants.Sum(v => Math.Max(0, v.Stock)) : null,
-            publication.MarketplaceAccount?.DisplayName);
+            publication.MarketplaceAccount?.DisplayName) { UsesFamily = MercadoLibreListingClient.ReadFamilyName(root) is not null };
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -273,7 +276,7 @@ public sealed class MercadoLibreItemEditorService
                 errors.Add($"El título tiene {title.Length} caracteres; el máximo es 60.");
             else
             {
-                body["title"] = title;
+                body[current.UsesFamily ? "family_name" : "title"] = title;
                 changed.Add("título");
             }
         }
@@ -565,7 +568,7 @@ public sealed class MercadoLibreItemEditorService
         publication.LastSyncedAt = DateTime.UtcNow;
         publication.UpdatedAt = DateTime.UtcNow;
 
-        if (Str(root, "title") is { Length: > 0 } title && title != publication.Product.Title)
+        if (MercadoLibreListingClient.ReadSellerTitle(root) is { Length: > 0 } title && title != publication.Product.Title)
         {
             publication.Product.Title = title;
             publication.Product.UpdatedAt = DateTime.UtcNow;

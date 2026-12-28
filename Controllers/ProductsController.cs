@@ -1007,6 +1007,8 @@ var token = await _context.MercadoLibreTokens
         }
     }
 
+    // La cuenta ya usa el formato nuevo de Mercado Libre (se sabe por su primer rechazo).
+    var usesFamily = false;
     Dictionary<string, object?> BuildPayload()
     {
         var payload = new Dictionary<string, object?>
@@ -1023,6 +1025,11 @@ var token = await _context.MercadoLibreTokens
             ["attributes"] = singleSku is null
                 ? BuildMercadoLibreAttributes(input)
                 : BuildMercadoLibreAttributes(input)
+                    // Una sola variante en el formato nuevo: su color o talla va como atributo de la publicación.
+                    .Concat(IsPlainSku(singleSku) ? Enumerable.Empty<object>() : JsonSerializer
+                        .Deserialize<Dictionary<string, string>>(singleSku.AttributesJson!)!
+                        .Where(a => input.Attributes.All(x => !x.Id.Equals(a.Key, StringComparison.OrdinalIgnoreCase)))
+                        .Select(a => (object)new { id = a.Key, value_name = a.Value }))
                     .Append(new { id = MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.SellerSkuId, value_name = singleSku.Sku })
                     .ToArray()
         };
@@ -1064,6 +1071,8 @@ var token = await _context.MercadoLibreTokens
             payload["price"] = input.Price;
             payload["available_quantity"] = input.Stock;
         }
+        if (usesFamily)
+            MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.UseFamilyName(payload);
         return payload;
     }
 
@@ -1093,18 +1102,22 @@ var token = await _context.MercadoLibreTokens
     var content = string.Empty;
     var autoFilledByRetry = new List<string>();
 
-    // Si Mercado Libre rechaza por atributos que faltan, se llenan con IA y se reintenta una vez.
+    // Si Mercado Libre rechaza por atributos que faltan, se llenan con IA y se reintenta.
+    const int maxAttempts = 3;
     for (var attempt = 1; ; attempt++)
     {
+        var payload = BuildPayload();
         using var request = new HttpRequestMessage(
             updatingExistingItem ? HttpMethod.Put : HttpMethod.Post,
             targetUrl);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
-        request.Content = new StringContent(JsonSerializer.Serialize(BuildPayload()), Encoding.UTF8, "application/json");
 
         int statusCode;
         try
         {
+            if (updatingExistingItem)
+                await _listingClient.AdaptUpdateAsync(token.AccessToken, publication!.ExternalItemId!, payload);
+            request.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
             using var response = await client.SendAsync(request);
             content = await response.Content.ReadAsStringAsync();
             if (response.IsSuccessStatusCode)
@@ -1130,9 +1143,23 @@ var token = await _context.MercadoLibreTokens
 
         _logger.LogWarning("Mercado Libre rejected product {ProductId} in {CategoryId} ({ListingType}), attempt {Attempt}: {Body}",
             product.Id, input.CategoryId, input.ListingTypeId, attempt, content.Length > 2000 ? content[..2000] : content);
+        var variantsNeedOwnListing = false;
+        if (!updatingExistingItem && MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.NeedsFamilyName(content, payload))
+        {
+            // Una sola variante se puede publicar como producto; varias ya no caben en una publicación.
+            if (singleSku is null && variants.Count == 1 && publicationVariantLinks.Count == 0)
+                singleSku = variants[0];
+            variantsNeedOwnListing = variants.Count > 0 && singleSku is null;
+            if (!variantsNeedOwnListing)
+            {
+                usesFamily = true;
+                attempt--; // no cuenta como intento: solo cambió el formato
+                continue;
+            }
+        }
         var missing = MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.ParseMissingAttributes(content);
 
-        if (attempt == 1 && missing.Any)
+        if (attempt < maxAttempts && missing.Any)
         {
             await RepopulateMercadoLibreAttributeOptionsAsync(input, missing.All);
             FlagMissingAttributes(input, missing);
@@ -1160,7 +1187,9 @@ var token = await _context.MercadoLibreTokens
         await PopulateMarketplaceAccountsAsync(input, organizationId);
         await RepopulateMercadoLibreAttributeOptionsAsync(input, missing.All);
         var flagged = FlagMissingAttributes(input, missing);
-        input.ErrorMessage = "Mercado Libre rechazó la publicación: " +
+        input.ErrorMessage = variantsNeedOwnListing
+            ? $"Tu cuenta usa el formato nuevo de Mercado Libre, donde cada variante es su propia publicación, y este producto tiene {variants.Count}. Por ahora crea un producto por cada color o medida y publícalos por separado."
+            : "Mercado Libre rechazó la publicación: " +
             MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.DescribeError(
                 content,
                 input.Attributes.GroupBy(a => a.Id).ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase));

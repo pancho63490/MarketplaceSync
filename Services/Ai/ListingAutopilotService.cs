@@ -413,23 +413,22 @@ public sealed class ListingAutopilotService : IListingAutopilotService
                     return new AutopilotResult(product.Id, ready, false, publication.Permalink, done, missing, _claude.IsConfigured, enrichment.ProcessingEngine);
                 }
 
-                // Mercado Libre pidió atributos que no venían en el esquema: se llenan y se reintenta una vez.
-                if (!result.Success && result.RawError is not null)
+                // Mercado Libre pide atributos que no venían en el esquema, a veces de uno en uno: se llenan y se reintenta.
+                for (var retry = 0; retry < 3 && !result.Success && result.RawError is not null; retry++)
                 {
                     var added = await FillRequestedAttributesAsync(product, publication.CategoryId!, accessToken, result.RawError, attributes, cancellationToken);
-                    if (added.Count > 0)
+                    if (added.Count == 0)
+                        break;
+                    done.Add("Mercado Libre pidió más datos y los completé: " + string.Join(", ", added));
+                    try
                     {
-                        done.Add("Mercado Libre pidió más datos y los completé: " + string.Join(", ", added));
-                        try
-                        {
-                            result = await PublishAsync();
-                        }
-                        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
-                        {
-                            _logger.LogWarning(exception, "Publishing product {ProductId} was not confirmed.", product.Id);
-                            missing.Add(PublishGuard.NotConfirmed);
-                            return new AutopilotResult(product.Id, ready, false, publication.Permalink, done, missing, _claude.IsConfigured, enrichment.ProcessingEngine);
-                        }
+                        result = await PublishAsync();
+                    }
+                    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+                    {
+                        _logger.LogWarning(exception, "Publishing product {ProductId} was not confirmed.", product.Id);
+                        missing.Add(PublishGuard.NotConfirmed);
+                        return new AutopilotResult(product.Id, ready, false, publication.Permalink, done, missing, _claude.IsConfigured, enrichment.ProcessingEngine);
                     }
                 }
                 publication.PublishingStartedAt = null;
