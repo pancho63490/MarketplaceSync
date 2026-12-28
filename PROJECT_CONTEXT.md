@@ -189,6 +189,12 @@ Convertir MarketplaceSync en un ERP omnicanal para vendedores, tomando UpSeller 
 - `ClaudeClient`: los modelos actuales rechazan `temperature` y piensan dentro de `max_tokens`. Haiku va con `thinking: disabled`; los demás con `effort` y espacio extra. `LastProblem` dice por qué falló y el Asistente lo muestra. Antes de esto fallaban el Asistente y los textos con IA, aunque «Probar la IA» dijera que funcionaba.
 - Probado con simuladores que aplican esas reglas; falta confirmar la búsqueda del catálogo con la cuenta real.
 
+## Métricas como en Mercado Libre (28 dic 2026)
+
+- `/Metrics?period=hoy|ayer|7|30|mes|90` o `from`/`to` (máximo 180 días). Siete tarjetas (ventas brutas, visitas, conversión, pedidos, piezas, ticket, ganancia) que eligen la gráfica: una métrica a la vez contra el periodo anterior. Sin ventas empieza en visitas.
+- Embudo visita → pregunta → pedido, mapa de horarios y tabla ordenable de todas las publicaciones (también las que no venden).
+- Mercado Libre guarda 150 días de visitas: a 90 días no se compara contra un historial incompleto. Si `/items/visits` no acepta varias publicaciones, se piden una por una.
+
 ## Verificación pendiente
 
 - 27 dic 2026 (simulador local y PostgreSQL 16): 36 pruebas automáticas; recorrido de registro a etiqueta, 47 pantallas, aislamiento entre negocios y actualización de una base de la versión anterior sin pérdida de datos. Nada se probó contra Mercado Libre, eBay ni Telegram reales.

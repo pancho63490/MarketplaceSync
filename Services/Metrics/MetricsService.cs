@@ -9,7 +9,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MarketplaceSync.Services.Metrics;
 
-public sealed record DayPoint(DateOnly Day, decimal Sales, int Orders, int? Visits);
+/// <summary>Un día de la gráfica. Visitas null = Mercado Libre no las dio; ganancia null = ventas sin costo conocido.</summary>
+public sealed record DayPoint(DateOnly Day, decimal Sales, int Orders, int Units, int? Visits, decimal? Profit);
+
+/// <summary>Pedidos pagados por día de la semana (0 = lunes) y bloque de 4 horas, en hora de Juárez.</summary>
+public sealed record HourCell(int WeekDay, int Block, int Orders);
 
 public sealed record KpiValue(decimal Value, decimal? Previous)
 {
@@ -56,7 +60,8 @@ public sealed record ProductMetric(
     decimal Sales,
     decimal? Profit,
     int? Visits,
-    string? Status)
+    string? Status,
+    int? Stock = null)
 {
     public decimal? ConversionPercent => Visits is > 0 ? Math.Round(Units * 100m / Visits.Value, 2) : null;
 }
@@ -81,11 +86,18 @@ public sealed record MetricsReport(
     int QuestionsPending,
     double? MedianAnswerMinutes,
     IReadOnlyList<DayPoint> Daily,
+    IReadOnlyList<DayPoint> PreviousDaily,
+    IReadOnlyList<HourCell> Hours,
+    decimal CancelledAmount,
     IReadOnlyList<ProductMetric> TopProducts,
     IReadOnlyList<ProductMetric> VisitsNoSales,
     IReadOnlyList<AccountReputation> Reputation,
     IReadOnlyList<string> Warnings,
-    bool HasAccount);
+    bool HasAccount)
+{
+    public DateOnly PreviousFrom => From.AddDays(-Days);
+    public DateOnly PreviousTo => From.AddDays(-1);
+}
 
 /// <summary>
 /// KPIs de la tienda: ventas, ganancia estimada, ticket, comisiones, cancelaciones, preguntas (de la base de la app)
@@ -129,17 +141,26 @@ public sealed class MetricsService
 
     private string ApiBase => _configuration["MercadoLibre:ApiBaseUrl"] is { Length: > 0 } v ? v.TrimEnd('/') : "https://api.mercadolibre.com";
 
-    private static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-7));
+    /// <summary>Mercado Libre guarda 150 días de visitas.</summary>
+    private const int MaxVisitDays = 150;
+    public const int MaxDays = 180;
+
+    public static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-7));
 
     private static DateTime Utc(DateOnly day) => DateTime.SpecifyKind(day.ToDateTime(TimeOnly.MinValue).AddHours(7), DateTimeKind.Utc);
 
     private static DateOnly LocalDay(DateTime utc) => DateOnly.FromDateTime(utc.AddHours(-7));
 
-    public async Task<MetricsReport> GetAsync(Guid organizationId, int days, CancellationToken cancellationToken = default)
+    public async Task<MetricsReport> GetAsync(Guid organizationId, DateOnly from, DateOnly to, CancellationToken cancellationToken = default)
     {
-        days = days is 7 or 30 or 90 ? days : 30;
-        var to = Today;
-        var from = to.AddDays(-(days - 1));
+        if (to > Today) to = Today;
+        if (from > to) from = to;
+        var days = to.DayNumber - from.DayNumber + 1;
+        if (days > MaxDays)
+        {
+            days = MaxDays;
+            from = to.AddDays(-(days - 1));
+        }
         var prevFrom = from.AddDays(-days);
         var warnings = new List<string>();
 
@@ -161,7 +182,8 @@ public sealed class MetricsService
         var paid = orders.Where(o => o.Status == "paid").ToList();
         var current = paid.Where(o => LocalDay(o.DateCreated) >= from).ToList();
         var previous = paid.Where(o => LocalDay(o.DateCreated) < from).ToList();
-        var cancelled = orders.Count(o => o.Status == "cancelled" && LocalDay(o.DateCreated) >= from);
+        var cancelledOrders = orders.Where(o => o.Status == "cancelled" && LocalDay(o.DateCreated) >= from).ToList();
+        var cancelled = cancelledOrders.Count;
 
         // Costo por publicación para la ganancia estimada.
         var itemIds = paid.SelectMany(o => o.Items.Select(i => i.ExternalItemId)).Distinct().ToList();
@@ -173,6 +195,7 @@ public sealed class MetricsService
                 ItemId = p.ExternalItemId!,
                 p.Status,
                 p.IsPublished,
+                p.Stock,
                 p.Product.Title,
                 p.Product.ImageUrl,
                 p.Product.SourcePrice,
@@ -228,7 +251,7 @@ public sealed class MetricsService
 
         // ── Preguntas ──
         var questions = await _context.BuyerQuestions.AsNoTracking()
-            .Where(q => q.OrganizationId == organizationId && q.DateCreated >= Utc(from))
+            .Where(q => q.OrganizationId == organizationId && q.DateCreated >= Utc(from) && q.DateCreated < Utc(to.AddDays(1)))
             .Select(q => new { q.Status, q.DateCreated, q.AnsweredAt })
             .ToListAsync(cancellationToken);
         var pending = await _context.BuyerQuestions.CountAsync(q => q.OrganizationId == organizationId && q.Status == BuyerQuestionStatus.Unanswered, cancellationToken);
@@ -274,9 +297,10 @@ public sealed class MetricsService
 
             try
             {
-                // Visitas por día del periodo actual y el anterior (2× días).
+                // Visitas por día del periodo actual y el anterior, hasta donde llega el historial de Mercado Libre.
+                var last = Math.Min(MaxVisitDays, days * 2);
                 using var window = await GetAsync(token,
-                    $"/users/{Uri.EscapeDataString(account.ExternalAccountId)}/items_visits/time_window?last={days * 2}&unit=day&ending={to:yyyy-MM-dd}",
+                    $"/users/{Uri.EscapeDataString(account.ExternalAccountId)}/items_visits/time_window?last={last}&unit=day&ending={to:yyyy-MM-dd}",
                     cancellationToken);
                 if (window.RootElement.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array)
                 {
@@ -293,6 +317,7 @@ public sealed class MetricsService
                         }
                         else if (day >= prevFrom && day < from)
                         {
+                            dailyVisits[day] = dailyVisits.GetValueOrDefault(day) + total;
                             previousVisits = (previousVisits ?? 0) + total;
                         }
                     }
@@ -304,40 +329,70 @@ public sealed class MetricsService
                 warnings.Add($"Mercado Libre no devolvió las visitas de {account.DisplayName}.");
             }
 
+            // Con el periodo anterior incompleto la comparación engañaría.
+            if (Today.DayNumber - prevFrom.DayNumber >= MaxVisitDays)
+                previousVisits = null;
+
             // Visitas por publicación (activas y pausadas que se ven en la app).
             var accountItems = await _context.MarketplacePublications.AsNoTracking()
                 .Where(p => p.MarketplaceAccountId == account.Id && p.IsPublished && p.ExternalItemId != null && p.Status != "closed")
                 .Select(p => p.ExternalItemId!)
                 .Take(300)
                 .ToListAsync(cancellationToken);
-            foreach (var chunk in accountItems.Chunk(50))
+            async Task<bool> ReadVisitsAsync(IEnumerable<string> ids)
             {
                 try
                 {
                     using var visits = await GetAsync(token,
-                        $"/items/visits?ids={string.Join(',', chunk.Select(Uri.EscapeDataString))}&date_from={from:yyyy-MM-dd}&date_to={to:yyyy-MM-dd}",
+                        $"/items/visits?ids={string.Join(',', ids.Select(Uri.EscapeDataString))}&date_from={from:yyyy-MM-dd}&date_to={to:yyyy-MM-dd}",
                         cancellationToken);
                     var root = visits.RootElement;
                     var entries = root.ValueKind == JsonValueKind.Array ? root.EnumerateArray().ToList() : new List<JsonElement> { root };
-                    foreach (var e in entries)
-                        if (Str(e, "item_id") is { } id && e.TryGetProperty("total_visits", out var tv) && tv.TryGetInt32(out var count))
-                            itemVisits[id] = count;
+                    lock (itemVisits)
+                        foreach (var e in entries)
+                            if (Str(e, "item_id") is { } id && Int(e, "total_visits") is { } count)
+                                itemVisits[id] = count;
+                    return true;
                 }
                 catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
                 {
                     _logger.LogInformation(exception, "Item visits failed.");
-                    break;
+                    return false;
                 }
+            }
+            foreach (var chunk in accountItems.Chunk(50))
+            {
+                // Si Mercado Libre no acepta varias a la vez, se piden una por una.
+                if (await ReadVisitsAsync(chunk) || chunk.Length == 1)
+                    continue;
+                using var gate = new SemaphoreSlim(5);
+                var results = await Task.WhenAll(chunk.Select(async id =>
+                {
+                    await gate.WaitAsync(cancellationToken);
+                    try { return await ReadVisitsAsync(new[] { id }); }
+                    finally { gate.Release(); }
+                }));
+                if (!results.Any(ok => ok))
+                    break;
             }
         }
 
         // ── Serie diaria ──
-        var daily = new List<DayPoint>();
-        for (var d = from; d <= to; d = d.AddDays(1))
+        List<DayPoint> Series(IEnumerable<dynamic> source, DateOnly start, bool hasVisits)
         {
-            var dayOrders = current.Where(o => LocalDay(o.DateCreated) == d).ToList();
-            daily.Add(new DayPoint(d, dayOrders.Sum(o => o.TotalAmount), dayOrders.Count, totalVisits.HasValue ? dailyVisits.GetValueOrDefault(d) : null));
+            var byDay = source.GroupBy(o => LocalDay((DateTime)o.DateCreated)).ToDictionary(g => g.Key, g => Sum(g));
+            return Enumerable.Range(0, days).Select(n => start.AddDays(n)).Select(d =>
+            {
+                var sum = byDay.GetValueOrDefault(d);
+                return new DayPoint(d, sum.Sales, sum.Orders, sum.Units, hasVisits ? dailyVisits.GetValueOrDefault(d) : null,
+                    sum.Orders == 0 ? 0 : sum.UnitsWithCost > 0 ? Math.Round(sum.Profit, 0) : null);
+            }).ToList();
         }
+        var daily = Series(current, from, totalVisits.HasValue);
+        var previousDaily = Series(previous, prevFrom, previousVisits.HasValue);
+        var hours = current.Select(o => o.DateCreated.AddHours(-7))
+            .GroupBy(t => (Day: ((int)t.DayOfWeek + 6) % 7, Block: t.Hour / 4))
+            .Select(g => new HourCell(g.Key.Day, g.Key.Block, g.Count())).ToList();
 
         // ── Productos ──
         var productRows = current.SelectMany(o => o.Items)
@@ -351,11 +406,14 @@ public sealed class MetricsService
                     : null;
                 return new ProductMetric(g.Key, pub?.Id, pub?.Title ?? g.Select(i => i.Title).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t)) ?? g.Key,
                     pub?.ImageUrl, g.Sum(i => i.Quantity), g.Sum(i => i.UnitPrice * i.Quantity), profit,
-                    itemVisits.TryGetValue(g.Key, out var v) ? v : null, pub?.Status);
+                    itemVisits.TryGetValue(g.Key, out var v) ? v : null, pub?.Status, pub?.Stock);
             })
-            .OrderByDescending(x => x.Sales)
-            .Take(10)
             .ToList();
+        // También las que no vendieron: ver qué está publicado y cómo le va es la mitad del trabajo.
+        var sold = productRows.Select(r => r.ItemId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        productRows.AddRange(byItem.Values.Where(p => p.IsPublished && p.Status != "closed" && !sold.Contains(p.ItemId))
+            .Select(p => new ProductMetric(p.ItemId, p.Id, p.Title ?? p.ItemId, p.ImageUrl, 0, 0, null, itemVisits.TryGetValue(p.ItemId, out var v) ? v : null, p.Status, p.Stock)));
+        productRows = productRows.OrderByDescending(x => x.Sales).ThenByDescending(x => x.Visits ?? 0).Take(100).ToList();
 
         var soldIds = current.SelectMany(o => o.Items.Select(i => i.ExternalItemId)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var visitsNoSales = itemVisits
@@ -387,6 +445,9 @@ public sealed class MetricsService
             pending,
             median,
             daily,
+            previousDaily,
+            hours,
+            cancelledOrders.Sum(o => o.TotalAmount),
             productRows,
             visitsNoSales,
             reputation,

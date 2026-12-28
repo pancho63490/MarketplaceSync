@@ -2391,3 +2391,36 @@ body {
 .ai-panel { max-width: 720px; }
 .ai-key-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; margin-bottom: .4rem; }
 @media (max-width: 575.98px) { .ai-key-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Métricas: tarjetas que eligen la gráfica ── */
+.mt-filters { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+.mt-dates { display: flex; gap: .4rem; align-items: center; }
+.mt-dates .form-control { min-width: 0; width: 145px; }
+.mt-cards { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.mt-card { display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; text-align: left; border: 0; border-left: 1px solid var(--line); border-top: 3px solid transparent; background: none; color: inherit; padding: .75rem .9rem .85rem; min-width: 0; }
+.mt-card:first-child { border-left: 0; }
+.mt-card:hover { background: var(--surface-2); }
+.mt-card:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+.mt-card.is-active { border-top-color: var(--signal); background: var(--signal-soft); }
+.mt-card-label { display: block; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.mt-card-value { display: block; font-size: 1.2rem; font-weight: 800; color: var(--ink); font-variant-numeric: var(--num); overflow-wrap: anywhere; }
+.mt-chart-head { font-size: var(--fs-sm); }
+.mt-chart-head span { color: var(--muted); }
+.mt-grid-even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.mt-funnel { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .9rem; font-size: var(--fs-sm); }
+.mt-funnel div { display: flex; justify-content: space-between; }
+.mt-funnel-track { display: block; height: 10px; margin: .3rem 0 .15rem; border-radius: 4px; background: var(--paper-2); overflow: hidden; }
+.mt-funnel-track span { display: block; height: 100%; background: var(--signal); border-radius: 4px; }
+.mt-funnel-track .has-value { min-width: 3px; }
+.mt-funnel small { color: var(--muted); }
+.mt-heat { width: 100%; border-collapse: separate; border-spacing: 2px; font-size: var(--fs-xs); font-variant-numeric: var(--num); }
+.mt-heat th { font-weight: 500; color: var(--muted); padding: .15rem .3rem; white-space: nowrap; }
+.mt-heat thead th { text-align: center; }
+.mt-heat td { height: 30px; min-width: 26px; text-align: center; border-radius: 4px; color: var(--ink); background: color-mix(in srgb, var(--signal) var(--w, 0%), var(--paper-2)); }
+.mt-heat td.is-strong { color: var(--on-signal); font-weight: 600; }
+.mt-sort { border: 0; background: none; padding: .35rem 0; font: inherit; color: inherit; white-space: nowrap; }
+th[aria-sort="descending"] .mt-sort::after { content: " ↓"; }
+th[aria-sort="ascending"] .mt-sort::after { content: " ↑"; }
+@media (max-width: 1199.98px) { .mt-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } .mt-card { border-bottom: 1px solid var(--line); } }
+@media (max-width: 991.98px) { .mt-grid-even { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 575.98px) { .mt-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mt-card:nth-child(odd) { border-left: 0; } .mt-dates { width: 100%; } .mt-dates .form-control { flex: 1; width: auto; } }

@@ -1,4 +1,4 @@
-@model MarketplaceSync.Services.Metrics.MetricsReport
+@model MarketplaceSync.Web.Controllers.MetricsViewModel
 @using System.Globalization
 @using MarketplaceSync.Services.Metrics
 
@@ -10,22 +10,40 @@
     string Pct(decimal? v) => v.HasValue ? v.Value.ToString("0.##", mx) + "%" : "—";
     string Minutes(double m) => m < 60 ? $"{Math.Round(m)} min" : m < 1440 ? $"{Math.Round(m / 60, 1).ToString("0.#", mx)} h" : $"{Math.Round(m / 1440, 1).ToString("0.#", mx)} días";
 
-    var periods = new[] { (7, "7 días"), (30, "30 días"), (90, "90 días") };
-
-    // Gráfica: barras de ventas por día.
-    const double W = 800, H = 200, PadL = 64, PadB = 26, PadT = 8;
-    var maxSales = Math.Max(1m, Model.Daily.Max(d => d.Sales));
-    var step = Math.Pow(10, Math.Floor(Math.Log10((double)maxSales)));
-    var niceMax = Math.Ceiling((double)maxSales / step) * step;
-    if (niceMax / step < 4) { step /= 2; niceMax = Math.Ceiling((double)maxSales / step) * step; }
-    var plotW = W - PadL - 4;
-    var plotH = H - PadB - PadT;
-    var slot = plotW / Model.Daily.Count;
-    var barW = Math.Min(44, Math.Max(2, slot - 2));
-    var labelEvery = Model.Daily.Count <= 7 ? 1 : Model.Daily.Count <= 31 ? 5 : 15;
-    var anySales = Model.Daily.Any(d => d.Sales > 0);
-    var yLabels = new List<(double Top, string Text)>();
-    var xLabels = new List<(double Left, string Text)>();
+    var r = Model.Report;
+    var periods = new[] { ("hoy", "Hoy"), ("ayer", "Ayer"), ("7", "7 días"), ("30", "30 días"), ("mes", "Este mes"), ("90", "90 días") };
+    // Una métrica a la vez, con su propia escala: se elige tocando su tarjeta.
+    decimal? Ratio(decimal a, decimal? b) => b is > 0 ? Math.Round(a * 100m / b.Value, 2) : null;
+    object Series(Func<DayPoint, decimal?> pick) => new { now = r.Daily.Select(pick), before = r.PreviousDaily.Select(pick) };
+    var chartData = System.Text.Json.JsonSerializer.Serialize(new
+    {
+        days = r.Daily.Select(d => d.Day.ToString("ddd dd/MM", mx)),
+        previousDays = r.PreviousDaily.Select(d => d.Day.ToString("ddd dd/MM", mx)),
+        series = new Dictionary<string, object>
+        {
+            ["sales"] = Series(d => d.Sales), ["orders"] = Series(d => d.Orders), ["units"] = Series(d => d.Units),
+            ["visits"] = Series(d => d.Visits), ["conversion"] = Series(d => d.Visits is null ? null : Ratio(d.Units, d.Visits) ?? 0),
+            ["ticket"] = Series(d => d.Orders == 0 ? null : Math.Round(d.Sales / d.Orders, 0)), ["profit"] = Series(d => d.Profit)
+        }
+    });
+    var previousConversion = r.Visits?.Previous is > 0 ? Ratio(r.Units.Previous ?? 0, r.Visits.Previous) : null;
+    // Sin ventas pero con visitas, lo útil es ver las visitas.
+    var first = r.Sales.Value > 0 || r.Visits is null or { Value: 0 } ? "sales" : "visits";
+    var cards = new (string Key, string Label, string Value, KpiValue? Kpi, string? Note, string Help)[]
+    {
+        ("sales", "Ventas brutas", Mxn(r.Sales.Value), r.Sales, null, "Lo que pagaron los compradores, sin restar comisiones ni envío."),
+        ("visits", "Visitas", r.Visits is { } vv ? N(vv.Value) : "—", r.Visits, r.Visits is null ? "Mercado Libre no las devolvió" : null, "Veces que abrieron tus publicaciones."),
+        ("conversion", "Conversión", Pct(r.ConversionPercent), r.ConversionPercent is { } cc ? new KpiValue(cc, previousConversion) : null, r.ConversionPercent is null ? "Hace falta tener visitas" : null, "Piezas vendidas por cada 100 visitas."),
+        ("orders", "Pedidos", N(r.Orders.Value), r.Orders, null, "Pedidos pagados."),
+        ("units", "Piezas vendidas", N(r.Units.Value), r.Units, null, "Piezas en pedidos pagados."),
+        ("ticket", "Ticket promedio", r.Orders.Value > 0 ? Mxn(r.AverageTicket.Value) : "—", r.Orders.Value > 0 ? r.AverageTicket : null, r.Orders.Value > 0 ? null : "Sin pedidos", "Ventas entre pedidos."),
+        ("profit", "Ganancia estimada", r.Profit is { } pp ? Mxn(pp.Value) : "—", r.Profit, r.Profit is null ? "Sin ventas con costo registrado" : $"margen {Pct(r.MarginPercent)} · {r.UnitsWithCost} de {N(r.Units.Value)} piezas con costo", "Después de costo, comisión, envío e impuestos.")
+    };
+    // Mapa de horarios.
+    var weekdays = new[] { "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom" };
+    var blocks = new[] { "12–4 a. m.", "4–8 a. m.", "8 a. m.–12", "12–4 p. m.", "4–8 p. m.", "8 p. m.–12" };
+    var hourMax = r.Hours.Count == 0 ? 0 : r.Hours.Max(h => h.Orders);
+    var best = r.Hours.OrderByDescending(h => h.Orders).FirstOrDefault();
 }
 
 @functions {
@@ -44,102 +62,148 @@
 <header class="page-head">
     <div class="page-head-text">
         <h1 class="page-title">Métricas</h1>
-        <p>Cuánto vendes y ganas, tu reputación en Mercado Libre y qué publicaciones convierten mejor.</p>
-        <span class="page-head-meta">Del @Model.From.ToString("dd/MM/yyyy") al @Model.To.ToString("dd/MM/yyyy") · hora de Juárez</span>
+        <p>Cuánto vendes y ganas, cuánta gente te visita y qué publicaciones convierten mejor.</p>
+        <span class="page-head-meta">Del @r.From.ToString("dd/MM/yyyy") al @r.To.ToString("dd/MM/yyyy"), contra el @r.PreviousFrom.ToString("dd/MM") al @r.PreviousTo.ToString("dd/MM") · hora de Juárez</span>
     </div>
-    <nav class="pl-chips" aria-label="Periodo">
-        @foreach (var (d, label) in periods)
-        {
-            <a class="pub-chip @(Model.Days == d ? "active" : "")" asp-action="Index" asp-route-days="@d">@label</a>
-        }
-    </nav>
 </header>
 
-@if (!Model.HasAccount)
+<div class="mt-filters">
+    <nav class="pl-chips" aria-label="Periodo">
+        @foreach (var (key, label) in periods)
+        {
+            <a class="pub-chip @(Model.Period == key ? "active" : "")" asp-action="Index" asp-route-period="@key" aria-current="@(Model.Period == key ? "true" : null)">@label</a>
+        }
+    </nav>
+    <form asp-action="Index" method="get" class="mt-dates">
+        <input type="date" name="from" class="form-control form-control-sm" value="@r.From.ToString("yyyy-MM-dd")" max="@MetricsService.Today.ToString("yyyy-MM-dd")" aria-label="Desde" />
+        <input type="date" name="to" class="form-control form-control-sm" value="@r.To.ToString("yyyy-MM-dd")" max="@MetricsService.Today.ToString("yyyy-MM-dd")" aria-label="Hasta" />
+        <button type="submit" class="btn btn-sm btn-outline-secondary">Ver fechas</button>
+    </form>
+</div>
+
+@if (!r.HasAccount)
 {
     <div class="alert alert-warning">Conecta tu cuenta en <a asp-controller="MercadoLibre" asp-action="Status" class="alert-link">Cuentas de Mercado Libre</a> para ver reputación y visitas.</div>
 }
-@foreach (var w in Model.Warnings)
+@foreach (var w in r.Warnings)
 {
     <div class="alert alert-warning d-flex gap-2 align-items-start">@Html.Icon("triangle-alert") <span>@w</span></div>
 }
 
-<dl class="stats mt-stats">
-    <div class="stat"><dt>Ventas</dt><dd>@Mxn(Model.Sales.Value)</dd>@Delta(Model.Sales)</div>
-    <div class="stat @(Model.Profit is { Value: < 0 } ? "is-bad" : Model.Profit is not null ? "is-ok" : "")">
-        <dt>Ganancia estimada</dt>
-        @if (Model.Profit is { } profit)
-        {
-            <dd>@Mxn(profit.Value)</dd>
-            <span class="mt-delta">margen @Pct(Model.MarginPercent) · @Model.UnitsWithCost de @N(Model.Units.Value) piezas con costo</span>
-        }
-        else
-        {
-            <dd class="is-missing">—</dd>
-            <span class="mt-delta">Registra tus costos en <a asp-controller="Publications" asp-action="Index" asp-route-filter="nocost">Publicados</a></span>
-        }
-    </div>
-    <div class="stat"><dt>Pedidos</dt><dd>@N(Model.Orders.Value)</dd>@Delta(Model.Orders)</div>
-    <div class="stat"><dt>Ticket promedio</dt><dd>@Mxn(Model.AverageTicket.Value)</dd>@Delta(Model.AverageTicket)</div>
-</dl>
-
-<dl class="stats mt-stats">
-    <div class="stat">
-        <dt>Visitas</dt>
-        @if (Model.Visits is { } visits) { <dd>@N(visits.Value)</dd>@Delta(visits) } else { <dd class="is-missing">—</dd><span class="mt-delta">Sin datos de Mercado Libre</span> }
-    </div>
-    <div class="stat">
-        <dt>Conversión</dt>
-        <dd>@Pct(Model.ConversionPercent)</dd>
-        <span class="mt-delta">piezas vendidas por cada 100 visitas</span>
-    </div>
-    <div class="stat"><dt>Comisiones de Mercado Libre</dt><dd>@Mxn(Model.Fees.Value)</dd>@Delta(Model.Fees, lowerIsBetter: true)</div>
-    <div class="stat @(Model.Cancelled > 0 ? "is-warn" : "")"><dt>Cancelaciones</dt><dd>@Model.Cancelled</dd><span class="mt-delta">@(Model.Cancelled == 0 ? "ninguna en el periodo" : "revisa por qué se cancelaron en Pedidos")</span></div>
-</dl>
-
 <section class="panel mt-chart-panel" aria-labelledby="mt-daily">
-    <div class="panel-head">
-        <h2 id="mt-daily">Ventas por día</h2>
-        <p>Ventas en barras y pedidos en línea. Pasa el dedo o el mouse para ver cada día; arrastra para acercar.</p>
+    <h2 id="mt-daily" class="visually-hidden">Resumen del periodo</h2>
+    <div class="mt-cards" role="group" aria-label="Elige qué ver en la gráfica">
+        @foreach (var card in cards)
+        {
+            <button type="button" class="mt-card @(card.Key == first ? "is-active" : "")" data-metric="@card.Key" data-help="@card.Help" aria-pressed="@(card.Key == first ? "true" : "false")">
+                <span class="mt-card-label">@card.Label</span>
+                <span class="mt-card-value">@card.Value</span>
+                @if (card.Kpi is not null && r.Days == 1 && r.To == MetricsService.Today) { <span class="mt-delta">el día aún no termina</span> } else if (card.Kpi is not null) { @Delta(card.Kpi) }
+                @if (card.Note is not null) { <span class="mt-delta">@card.Note</span> }
+            </button>
+        }
     </div>
     <div class="panel-body">
-        @if (!anySales)
+        <div class="mt-chart-head">
+            <strong id="metricName">@cards.First(c => c.Key == first).Label</strong> <span id="metricHelp">@cards.First(c => c.Key == first).Help</span>
+        </div>
+        <div class="mt-apex" id="dailyChart" role="img" aria-label="Gráfica por día del periodo y del periodo anterior; la tabla de abajo tiene los mismos datos."></div>
+        <script type="application/json" id="dailyData">@Html.Raw(chartData)</script>
+        @if (r.Sales.Value == 0)
         {
-            <div class="today-clear">
-                <div>
-                    <div class="fw-bold">Sin ventas en este periodo</div>
-                    <div class="text-muted small">Las ventas llegan solas desde Mercado Libre. Si acabas de conectar tu cuenta, sincroniza en <a asp-controller="Orders" asp-action="Index">Pedidos</a>.</div>
-                </div>
-            </div>
+            <p class="small text-muted mb-0">Sin ventas en este periodo. Llegan solas desde Mercado Libre; si esperabas alguna, sincroniza en <a asp-controller="Orders" asp-action="Index">Pedidos</a>.</p>
         }
-        else
+        @if (r.Visits is not null)
         {
-            var chartData = System.Text.Json.JsonSerializer.Serialize(new
+            <p class="small text-muted mb-0">Mercado Libre puede tardar hasta 48 horas en contar las visitas más recientes.</p>
+        }
+        <details class="mt-table">
+            <summary>Ver como tabla</summary>
+            <div class="table-responsive">
+                <table class="data-table">
+                    <thead><tr><th>Día</th><th class="text-end">Ventas</th><th class="text-end">Pedidos</th><th class="text-end">Piezas</th><th class="text-end">Visitas</th><th class="text-end">Conversión</th><th class="text-end">Ganancia</th></tr></thead>
+                    <tbody>
+                        @foreach (var d in r.Daily.AsEnumerable().Reverse())
+                        {
+                            <tr><td>@d.Day.ToString("ddd dd/MM", mx)</td><td class="text-end">@Mxn(d.Sales)</td><td class="text-end">@d.Orders</td><td class="text-end">@d.Units</td><td class="text-end">@(d.Visits?.ToString("N0", mx) ?? "—")</td><td class="text-end">@Pct(Ratio(d.Units, d.Visits))</td><td class="text-end">@(d.Profit is { } dp ? Mxn(dp) : "sin costo")</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    </div>
+</section>
+
+<dl class="stats mt-stats mt-stats-2">
+    <div class="stat"><dt>Comisiones de Mercado Libre</dt><dd>@Mxn(r.Fees.Value)</dd>@Delta(r.Fees, lowerIsBetter: true)</div>
+    <div class="stat @(r.Cancelled > 0 ? "is-warn" : "")"><dt>Cancelaciones</dt><dd>@r.Cancelled</dd><span class="mt-delta">@(r.Cancelled == 0 ? "ninguna en el periodo" : $"{Mxn(r.CancelledAmount)} que no se cobraron")</span></div>
+</dl>
+
+<div class="mt-grid-2 mt-grid-even">
+    <section class="panel" aria-labelledby="mt-funnel">
+        <div class="panel-head"><h2 id="mt-funnel">De visita a venta</h2><p>Dónde se te va la gente.</p></div>
+        <div class="panel-body">
+            @{
+                var steps = new (string Label, decimal? Value, string Note)[]
                 {
-                    days = Model.Daily.Select(d => d.Day.ToString("ddd dd/MM", mx)),
-                    sales = Model.Daily.Select(d => d.Sales),
-                    orders = Model.Daily.Select(d => d.Orders),
-                    visits = Model.Daily.Select(d => d.Visits)
-                });
-            <div class="mt-apex" id="dailyChart" role="img" aria-label="Ventas por día del @Model.From.ToString("dd/MM") al @Model.To.ToString("dd/MM"); la tabla de abajo tiene los mismos datos."></div>
-            <script type="application/json" id="dailyData">@Html.Raw(chartData)</script>
-            <details class="mt-table">
-                <summary>Ver como tabla</summary>
+                    ("Visitas", r.Visits?.Value, ""),
+                    ("Preguntas", r.QuestionsReceived, r.Visits is { Value: > 0 } fv ? $"{Pct(Ratio(r.QuestionsReceived, fv.Value))} de las visitas" : ""),
+                    ("Pedidos pagados", r.Orders.Value, r.Visits is { Value: > 0 } fo ? $"{Pct(Ratio(r.Orders.Value, fo.Value))} de las visitas" : "")
+                };
+                var top = Math.Max(1m, steps.Max(x => x.Value ?? 0));
+            }
+            <ul class="mt-funnel">
+                @foreach (var step in steps)
+                {
+                    <li>
+                        <div><span>@step.Label</span><strong>@(step.Value is { } sv ? N(sv) : "—")</strong></div>
+                        <span class="mt-funnel-track" aria-hidden="true"><span class="@(step.Value > 0 ? "has-value" : "")" style="width: @(((step.Value ?? 0) / top * 100m).ToString("0.#", CultureInfo.InvariantCulture))%"></span></span>
+                        <small>@step.Note</small>
+                    </li>
+                }
+            </ul>
+            <p class="small mb-0">
+                @(r.Visits is null ? "Sin visitas no puedo decirte dónde mejorar."
+                    : r.Visits.Value < 50 ? "Todavía hay pocas visitas para sacar conclusiones. Publica más productos y cuida título y categoría."
+                    : r.Orders.Value == 0 ? "Te visitan pero no compran: revisa precio, fotos y costo de envío."
+                    : "Compara este porcentaje con el periodo anterior: si baja, revisa precio y fotos de lo más visitado.")
+            </p>
+        </div>
+    </section>
+
+    <section class="panel" aria-labelledby="mt-hours">
+        <div class="panel-head"><h2 id="mt-hours">Cuándo te compran</h2><p>Pedidos pagados por día y hora de Juárez.</p></div>
+        <div class="panel-body">
+            @if (hourMax == 0)
+            {
+                <p class="text-muted mb-0">Aparecerá con tus primeras ventas. Sirve para saber cuándo tener listas las piezas y contestar más rápido.</p>
+            }
+            else
+            {
                 <div class="table-responsive">
-                    <table class="data-table">
-                        <thead><tr><th>Día</th><th class="text-end">Ventas</th><th class="text-end">Pedidos</th><th class="text-end">Visitas</th></tr></thead>
+                    <table class="mt-heat">
+                        <thead><tr><th><span class="visually-hidden">Hora</span></th>@foreach (var day in weekdays) { <th scope="col">@day</th> }</tr></thead>
                         <tbody>
-                            @foreach (var d in Model.Daily.AsEnumerable().Reverse())
+                            @for (var block = 0; block < blocks.Length; block++)
                             {
-                                <tr><td>@d.Day.ToString("ddd dd/MM", mx)</td><td class="text-end">@Mxn(d.Sales)</td><td class="text-end">@d.Orders</td><td class="text-end">@(d.Visits?.ToString("N0", mx) ?? "—")</td></tr>
+                                <tr>
+                                    <th scope="row">@blocks[block]</th>
+                                    @for (var day = 0; day < 7; day++)
+                                    {
+                                        var n = r.Hours.FirstOrDefault(h => h.WeekDay == day && h.Block == block)?.Orders ?? 0;
+                                        var share = n * 100 / hourMax;
+                                        <td class="@(share > 55 ? "is-strong" : "")" style="--w: @(n == 0 ? 0 : 15 + share * 85 / 100)%" title="@weekdays[day], @blocks[block]: @n @(n == 1 ? "pedido" : "pedidos")">@(n == 0 ? "" : n.ToString())</td>
+                                    }
+                                </tr>
                             }
                         </tbody>
                     </table>
                 </div>
-            </details>
-        }
-    </div>
-</section>
+                <p class="small mb-0 mt-2">@(r.Orders.Value < 10 ? "Con menos de 10 pedidos todavía es casualidad." : $"Tu mejor momento: {weekdays[best!.WeekDay].ToLower(mx)}, {blocks[best.Block].TrimEnd('.')}.")</p>
+            }
+        </div>
+    </section>
+</div>
 
 <div class="mt-grid-2">
     <section class="panel" aria-labelledby="mt-rep">
@@ -148,11 +212,11 @@
             <p>Para seguir en verde no pases los límites de Mercado Libre México.</p>
         </div>
         <div class="panel-body">
-            @if (Model.Reputation.Count == 0)
+            @if (r.Reputation.Count == 0)
             {
                 <p class="text-muted mb-0">Sin datos de reputación todavía. Mercado Libre la calcula cuando tienes al menos 10 ventas completadas.</p>
             }
-            @foreach (var rep in Model.Reputation)
+            @foreach (var rep in r.Reputation)
             {
                 <div class="mt-rep">
                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
@@ -207,15 +271,15 @@
         </div>
         <div class="panel-body">
             <dl class="facts mt-facts">
-                <div><dt>Recibidas</dt><dd>@Model.QuestionsReceived</dd></div>
-                <div><dt>Respondidas</dt><dd>@(Model.QuestionsReceived == 0 ? "—" : Pct(Math.Round(Model.QuestionsAnswered * 100m / Model.QuestionsReceived, 0)))</dd></div>
-                <div><dt>Tiempo de respuesta</dt><dd class="@(Model.MedianAnswerMinutes is null ? "is-missing" : "")">@(Model.MedianAnswerMinutes is { } med ? Minutes(med) : "—")</dd></div>
-                <div><dt>Sin responder ahora</dt><dd>@Model.QuestionsPending</dd></div>
+                <div><dt>Recibidas</dt><dd>@r.QuestionsReceived</dd></div>
+                <div><dt>Respondidas</dt><dd>@(r.QuestionsReceived == 0 ? "—" : Pct(Math.Round(r.QuestionsAnswered * 100m / r.QuestionsReceived, 0)))</dd></div>
+                <div><dt>Tiempo de respuesta</dt><dd class="@(r.MedianAnswerMinutes is null ? "is-missing" : "")">@(r.MedianAnswerMinutes is { } med ? Minutes(med) : "—")</dd></div>
+                <div><dt>Sin responder ahora</dt><dd>@r.QuestionsPending</dd></div>
             </dl>
             <p class="small text-muted mt-3 mb-0">El tiempo de respuesta es la mediana: la mitad de tus preguntas se contestó en menos de eso.</p>
-            @if (Model.QuestionsPending > 0)
+            @if (r.QuestionsPending > 0)
             {
-                <a asp-controller="Questions" asp-action="Index" class="btn btn-outline-secondary btn-sm mt-3">Responder @Model.QuestionsPending @(Model.QuestionsPending == 1 ? "pregunta" : "preguntas")</a>
+                <a asp-controller="Questions" asp-action="Index" class="btn btn-outline-secondary btn-sm mt-3">Responder @r.QuestionsPending @(r.QuestionsPending == 1 ? "pregunta" : "preguntas")</a>
             }
         </div>
     </section>
@@ -223,36 +287,46 @@
 
 <section class="panel" aria-labelledby="mt-top">
     <div class="panel-head">
-        <h2 id="mt-top">Lo que más vendes</h2>
-        <p>Conversión = piezas vendidas por cada 100 visitas de esa publicación.</p>
+        <h2 id="mt-top">Tus publicaciones</h2>
+        <p>Cómo le fue a cada una en el periodo. Toca un encabezado para ordenar.</p>
     </div>
-    @if (Model.TopProducts.Count == 0)
+    @if (r.TopProducts.Count == 0)
     {
-        <div class="panel-body"><p class="text-muted mb-0">Todavía no hay ventas en este periodo.</p></div>
+        <div class="panel-body"><p class="text-muted mb-0">Todavía no tienes publicaciones. Prepara una en <a asp-controller="Products" asp-action="Index">Productos</a>.</p></div>
     }
     else
     {
         <div class="table-responsive">
-            <table class="data-table mt-top">
-                <thead><tr><th>Publicación</th><th class="text-end">Piezas</th><th class="text-end">Ventas</th><th class="text-end">Ganancia</th><th class="text-end">Visitas</th><th class="text-end">Conversión</th></tr></thead>
+            <table class="data-table mt-top" id="itemsTable">
+                <thead>
+                    <tr>
+                        <th>Publicación</th>
+                        @foreach (var h in new[] { "Visitas", "Piezas", "Conversión", "Ventas", "Ganancia", "Stock" })
+                        {
+                            <th class="text-end" aria-sort="@(h == "Ventas" ? "descending" : "none")"><button type="button" class="mt-sort">@h</button></th>
+                        }
+                    </tr>
+                </thead>
                 <tbody>
-                    @foreach (var p in Model.TopProducts)
+                    @foreach (var p in r.TopProducts)
                     {
+                        string Raw(decimal? v) => v?.ToString(CultureInfo.InvariantCulture) ?? "";
                         <tr>
                             <td>
                                 <span class="mt-prod">
                                     <span class="recent-thumb">@if (!string.IsNullOrWhiteSpace(p.ImageUrl)) { <img src="@p.ImageUrl" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" /> }</span>
                                     <span class="min-w-0">
                                         @if (p.PublicationId is { } pid) { <a asp-controller="Publications" asp-action="Edit" asp-route-id="@pid" class="mt-prod-title">@p.Title</a> } else { <span class="mt-prod-title">@p.Title</span> }
-                                        <span class="d-block small text-muted">@p.ItemId</span>
+                                        <span class="d-block small text-muted">@p.ItemId@(p.Status switch { "paused" => " · pausada", "under_review" => " · en revisión", "closed" => " · finalizada", _ => "" })</span>
                                     </span>
                                 </span>
                             </td>
-                            <td class="text-end">@p.Units</td>
-                            <td class="text-end">@Mxn(p.Sales)</td>
-                            <td class="text-end @(p.Profit < 0 ? "text-danger" : "")">@(p.Profit.HasValue ? Mxn(p.Profit.Value) : "sin costo")</td>
-                            <td class="text-end">@(p.Visits?.ToString("N0", mx) ?? "—")</td>
-                            <td class="text-end">@Pct(p.ConversionPercent)</td>
+                            <td class="text-end" data-v="@Raw(p.Visits)">@(p.Visits?.ToString("N0", mx) ?? "—")</td>
+                            <td class="text-end" data-v="@p.Units">@p.Units</td>
+                            <td class="text-end" data-v="@Raw(p.ConversionPercent)">@Pct(p.ConversionPercent)</td>
+                            <td class="text-end" data-v="@Raw(p.Sales)">@Mxn(p.Sales)</td>
+                            <td class="text-end @(p.Profit < 0 ? "text-danger" : "")" data-v="@Raw(p.Profit)">@(p.Profit.HasValue ? Mxn(p.Profit.Value) : p.Units == 0 ? "—" : "sin costo")</td>
+                            <td class="text-end" data-v="@Raw(p.Stock)">@(p.Stock?.ToString() ?? "—")</td>
                         </tr>
                     }
                 </tbody>
@@ -261,7 +335,7 @@
     }
 </section>
 
-@if (Model.VisitsNoSales.Count > 0)
+@if (r.VisitsNoSales.Count > 0)
 {
     <section class="panel mt-3" aria-labelledby="mt-nosale">
         <div class="panel-head">
@@ -269,7 +343,7 @@
             <p>La gente las ve pero no compra: revisa precio, fotos, título y envío.</p>
         </div>
         <ul class="mt-nosale">
-            @foreach (var p in Model.VisitsNoSales)
+            @foreach (var p in r.VisitsNoSales)
             {
                 <li>
                     <span class="recent-thumb">@if (!string.IsNullOrWhiteSpace(p.ImageUrl)) { <img src="@p.ImageUrl" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" /> }</span>
@@ -292,40 +366,64 @@
             function tok(n) { return css.getPropertyValue(n).trim(); }
             var money = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 });
             var short = new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 });
+            var number = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 2 });
+            var kinds = { sales: 'money', ticket: 'money', profit: 'money', conversion: 'percent' };
+            var cards = document.querySelectorAll('.mt-card'), current = document.querySelector('.mt-card.is-active').dataset.metric;
+            function format(v, compact) {
+                if (v === null || v === undefined) return 'sin datos';
+                if (kinds[current] === 'money') return compact ? (v < 0 ? '-$' : '$') + short.format(Math.abs(v)) : money.format(v);
+                return kinds[current] === 'percent' ? number.format(v) + '%' : (compact ? short : number).format(v);
+            }
             function options() {
                 css = getComputedStyle(document.documentElement);
-                var dark = document.documentElement.getAttribute('data-bs-theme') === 'dark';
+                var dark = document.documentElement.getAttribute('data-bs-theme') === 'dark', s = d.series[current];
+                var top = Math.max.apply(null, s.now.concat(s.before).map(function (v) { return v || 0; }));
+                var whole = !kinds[current], one = d.days.length === 1, small = el.clientWidth < 520;
                 return {
-                    chart: { type: 'line', height: 300, fontFamily: 'Geist, system-ui, sans-serif', foreColor: tok('--muted-2'), toolbar: { show: true, tools: { download: false, selection: true, zoom: true, zoomin: true, zoomout: true, pan: false, reset: true } }, zoom: { enabled: true, type: 'x' }, animations: { speed: 500 } },
-                    series: [
-                        { name: 'Ventas', type: 'column', data: d.sales },
-                        { name: 'Pedidos', type: 'line', data: d.orders }
-                    ],
-                    labels: d.days,
-                    colors: [tok('--signal'), tok('--ink-2')],
-                    fill: { type: ['gradient', 'solid'], gradient: { type: 'vertical', shade: 'light', gradientToColors: [tok('--signal-2')], stops: [0, 100], opacityFrom: 1, opacityTo: .85 } },
-                    stroke: { width: [0, 2.5], curve: 'monotoneCubic' },
-                    plotOptions: { bar: { columnWidth: '62%', borderRadius: 4, borderRadiusApplication: 'end' } },
-                    markers: { size: 0, hover: { size: 5 } },
+                    chart: { type: 'line', height: 300, fontFamily: 'Geist, system-ui, sans-serif', foreColor: tok('--muted-2'), toolbar: { show: false }, zoom: { enabled: false }, animations: { enabled: !matchMedia('(prefers-reduced-motion: reduce)').matches, speed: 250 }, background: 'transparent' },
+                    series: [{ name: 'Este periodo', data: s.now }, { name: 'Periodo anterior', data: s.before }],
+                    labels: small ? d.days.map(function (x) { return x.split(' ').pop(); }) : d.days,
+                    colors: [tok('--signal'), tok('--muted-2')],
+                    stroke: { width: [2.5, 2], dashArray: [0, 5], curve: 'straight' },
+                    markers: { size: one ? 6 : 0, hover: { size: 5 } },
                     dataLabels: { enabled: false },
-                    grid: { borderColor: tok('--line'), strokeDashArray: 3, padding: { left: 6, right: 6 } },
-                    xaxis: { tickAmount: Math.min(10, d.days.length), labels: { rotate: 0, hideOverlappingLabels: true, style: { fontSize: '11px' } }, axisBorder: { show: false }, axisTicks: { show: false }, tooltip: { enabled: false } },
-                    yaxis: [
-                        { labels: { formatter: function (v) { return '$' + short.format(v); } } },
-                        { opposite: true, labels: { formatter: function (v) { return Math.round(v); } } }
-                    ],
-                    legend: { position: 'top', horizontalAlign: 'left', fontWeight: 500, markers: { size: 5 } },
+                    grid: { borderColor: tok('--line'), padding: { left: 6, right: 12 } },
+                    xaxis: { tickAmount: Math.min(small ? 4 : 8, d.days.length), labels: { rotate: 0, hideOverlappingLabels: true, style: { fontSize: '11px' } }, axisBorder: { show: false }, axisTicks: { show: false }, tooltip: { enabled: false } },
+                    yaxis: { min: current === 'profit' ? undefined : 0, max: top > 0 ? undefined : 1, tickAmount: whole && top < 4 ? Math.max(1, top) : 4, forceNiceScale: !(whole && top < 4), labels: { formatter: function (v) { return format(whole ? Math.round(v) : v, true); } } },
+                    legend: { position: 'top', horizontalAlign: 'left', fontWeight: 500 },
                     tooltip: {
                         theme: dark ? 'dark' : 'light', shared: true, intersect: false,
-                        y: { formatter: function (v, o) { return o.seriesIndex === 0 ? money.format(v) : v + (v === 1 ? ' pedido' : ' pedidos'); } },
-                        custom: undefined
-                    },
-                    states: { hover: { filter: { type: 'darken', value: .9 } } }
+                        x: { formatter: function (v, o) { var i = o && o.dataPointIndex; return i >= 0 ? d.days[i] + ' · antes ' + d.previousDays[i] : v; } },
+                        y: { formatter: function (v) { return format(v, false); } }
+                    }
                 };
             }
             var chart = new ApexCharts(el, options());
             chart.render();
+            cards.forEach(function (card) {
+                card.addEventListener('click', function () {
+                    current = card.dataset.metric;
+                    cards.forEach(function (c) { var on = c === card; c.classList.toggle('is-active', on); c.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+                    document.getElementById('metricName').textContent = card.querySelector('.mt-card-label').textContent;
+                    document.getElementById('metricHelp').textContent = card.dataset.help;
+                    chart.updateOptions(options(), false, true);
+                });
+            });
             document.addEventListener('ms:theme', function () { chart.updateOptions(options(), false, false); });
         })();
+        // Ordenar la tabla; lo que no tiene dato queda al final.
+        document.querySelectorAll('#itemsTable .mt-sort').forEach(function (button) {
+            button.addEventListener('click', function () {
+                var th = button.closest('th'), index = th.cellIndex, body = document.querySelector('#itemsTable tbody');
+                var down = th.getAttribute('aria-sort') !== 'descending';
+                th.parentElement.querySelectorAll('th[aria-sort]').forEach(function (x) { x.setAttribute('aria-sort', 'none'); });
+                th.setAttribute('aria-sort', down ? 'descending' : 'ascending');
+                Array.from(body.rows).sort(function (a, b) {
+                    var x = a.cells[index].dataset.v, y = b.cells[index].dataset.v;
+                    if (x === '' || y === '') return (x === '') - (y === '');
+                    return down ? y - x : x - y;
+                }).forEach(function (row) { body.appendChild(row); });
+            });
+        });
     </script>
 }
