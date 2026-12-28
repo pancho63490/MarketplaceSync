@@ -16,6 +16,12 @@ public sealed class InventoryIndexViewModel
     public int LowStockVariants { get; init; }
     public int OutOfStockVariants { get; init; }
 
+    public IReadOnlyDictionary<int, MarketplaceSync.Services.Inventory.StockStatus> Status { get; init; }
+        = new Dictionary<int, MarketplaceSync.Services.Inventory.StockStatus>();
+    public int ReservedUnits { get; init; }
+    public int InTransitUnits { get; init; }
+    public int DamagedUnits { get; init; }
+
     /// <summary>Piezas por SKU que no se publican (reserva general).</summary>
     public int StockReserve { get; init; }
     public IReadOnlyList<MarketplaceSync.Services.Inventory.ExpiringLot> ExpiringLots { get; init; }

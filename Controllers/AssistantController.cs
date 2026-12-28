@@ -115,8 +115,10 @@ public sealed class AssistantController : Controller
             - Precio por cantidad (descuento por llevar varias piezas, sin bajar del mínimo): en Editar publicación
             - Calidad y catálogo (publicaciones de catálogo que pierden el botón de compra y a qué precio ganarían; calificación de calidad de Mercado Libre y qué le falta a cada publicación): /Quality
             - Importar producto con IA: /Products/CreateFromUrl
-            - Inventario (incluye caducidades por lote): /Inventory
+            - Inventario (disponibles, vendidas por enviar, en camino, dañadas y caducidades por lote): /Inventory
             - Pedidos: /Orders
+            - Productos repetidos (compararlos y unirlos sin perder piezas ni historial): /Duplicates
+            - Rechazos (publicaciones que Mercado Libre no aceptó y por qué): /ListingIncidents
             - Avisos por Telegram (preguntas, ventas, agotados y resumen; contestar desde Telegram): /Notifications
             - Preguntas de compradores (con respuesta sugerida por IA): /Questions  (?tab=answered)
             - Cuentas de Mercado Libre: /MercadoLibre/Status

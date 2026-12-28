@@ -8,7 +8,7 @@ document.addEventListener('submit', function (e) {
     var form = e.target;
     if (!(form instanceof HTMLFormElement) || !form.dataset.busy || e.defaultPrevented) return;
     var button = e.submitter || form.querySelector('button[type=submit]');
-    if (!button) return;
+    if (!button || button.hasAttribute('data-no-busy')) return;
     setTimeout(function () { button.disabled = true; button.textContent = form.dataset.busy; }, 0);
 });
 

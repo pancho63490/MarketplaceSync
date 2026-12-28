@@ -21,6 +21,15 @@ namespace MarketplaceSync.Web.ViewModels
         /// <summary>Códigos de barras posibles encontrados en internet cuando ninguno coincidió del todo.</summary>
         public List<MarketplaceSync.Services.Products.BarcodeCandidate> GtinCandidates { get; set; } = new();
 
+        /// <summary>El vendedor ya vio la vista previa y confirmó. Sin esto nada se manda a Mercado Libre.</summary>
+        public bool Confirmed { get; set; }
+
+        /// <summary>Aceptó expresamente publicar con una advertencia grave (por ejemplo, con pérdida).</summary>
+        public bool AcceptRisks { get; set; }
+
+        /// <summary>La cuenta pide una publicación por variante: se ofrece separar el producto.</summary>
+        public bool CanSplitVariants { get; set; }
+
         public int ProductId { get; set; }
 
         [Required(ErrorMessage = "Selecciona la cuenta de Mercado Libre.")]

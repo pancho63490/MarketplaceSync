@@ -8,6 +8,11 @@
         "ManualAdjustment" => "Ajuste",
         "PurchaseReceipt" => "Compra recibida",
         "ExpiredWriteOff" => "Baja por caducidad",
+        "Damaged" => "Apartada por daño",
+        "DamageRecovered" => "Dañada recuperada",
+        "DamageWriteOff" => "Baja por daño",
+        "ReturnDamaged" => "Devolución dañada",
+        "ProductMerge" => "Productos unidos",
         _ => type
     };
 }
@@ -39,9 +44,12 @@
     <p class="small text-muted">En Mercado Libre se publican @Model.StockReserve @(Model.StockReserve == 1 ? "pieza" : "piezas") menos de las que tienes en cada SKU (salvo los que tienen su propia reserva).</p>
 }
 
-<dl class="stats">
+<dl class="stats inv-stats">
     <div class="stat"><dt>SKU activos</dt><dd>@Model.TotalVariants.ToString("N0", mx)</dd></div>
     <div class="stat"><dt>Piezas disponibles</dt><dd>@Model.TotalUnits.ToString("N0", mx)</dd></div>
+    <div class="stat"><dt>Vendidas por enviar</dt><dd>@Model.ReservedUnits.ToString("N0", mx)</dd></div>
+    <div class="stat"><dt>En camino</dt><dd>@Model.InTransitUnits.ToString("N0", mx)</dd></div>
+    <div class="stat @(Model.DamagedUnits > 0 ? "is-bad" : "")"><dt>Dañadas</dt><dd>@Model.DamagedUnits.ToString("N0", mx)</dd></div>
     <div class="stat @(Model.LowStockVariants > 0 ? "is-warn" : "")"><dt>Stock bajo</dt><dd><a asp-action="Index" asp-route-lowStockOnly="true">@Model.LowStockVariants.ToString("N0", mx)</a></dd></div>
     <div class="stat @(Model.OutOfStockVariants > 0 ? "is-bad" : "")"><dt>Agotados o sobrevendidos</dt><dd>@Model.OutOfStockVariants.ToString("N0", mx)</dd></div>
 </dl>
@@ -123,7 +131,7 @@
     {
         <div class="table-wrap">
             <table class="data-table inv-table">
-                <thead><tr><th>Producto</th><th class="num">Hay</th><th class="num">Vendidas</th><th>Avisar con · Reserva</th><th>Ajustar existencias</th></tr></thead>
+                <thead><tr><th>Producto</th><th class="num">Disponibles</th><th>Dónde están</th><th>Avisar con · Reserva</th><th>Ajustar existencias</th></tr></thead>
                 <tbody>
                 @foreach (var row in Model.Variants)
                 {
@@ -147,7 +155,34 @@
                             @if ((variant.StockReserve ?? Model.StockReserve) > 0 && variant.Stock > 0) { <span class="sub">publica @MarketplaceSync.Services.Inventory.StockReserve.Publishable(variant, Model.StockReserve)</span> }
                             @if (variant.Stock < 0) { <span class="sub text-danger">Sobreventa</span> }
                         </td>
-                        <td class="num">@Math.Max(0, row.NetSoldUnits)</td>
+                        <td class="inv-status">
+                            @{ var where = Model.Status.GetValueOrDefault(variant.Id) ?? new MarketplaceSync.Services.Inventory.StockStatus(0, 0); }
+                            @if (where.Reserved > 0) { <span class="sub"><strong>@where.Reserved</strong> por enviar</span> }
+                            @if (where.InTransit > 0) { <span class="sub"><strong>@where.InTransit</strong> en camino</span> }
+                            @if (variant.DamagedStock > 0) { <span class="sub text-danger"><strong>@variant.DamagedStock</strong> dañadas</span> }
+                            <span class="sub">@Math.Max(0, row.NetSoldUnits) vendidas</span>
+                            @if (variant.Stock > 0 || variant.DamagedStock > 0)
+                            {
+                                <details class="inv-damage">
+                                    <summary>Piezas dañadas</summary>
+                                    <form asp-action="Damaged" method="post">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="variantId" value="@variant.Id" />
+                                        <input type="number" name="units" value="1" min="1" max="@Math.Max(Math.Max(1, variant.Stock), variant.DamagedStock)" class="form-control form-control-sm inv-num" aria-label="Cuántas piezas de @variant.Sku" />
+                                        <select name="damagedAction" class="form-select form-select-sm" aria-label="Qué pasó con las piezas">
+                                            @if (variant.Stock > 0) { <option value="damage">Se dañaron: apartar</option> }
+                                            @if (variant.DamagedStock > 0)
+                                            {
+                                                <option value="recover">Se arreglaron: a disponibles</option>
+                                                <option value="discard">Tirar: dar de baja</option>
+                                            }
+                                        </select>
+                                        <input type="text" name="notes" maxlength="300" class="form-control form-control-sm" placeholder="Motivo (opcional)" aria-label="Motivo" />
+                                        <button type="submit" class="btn btn-sm btn-outline-secondary">Guardar</button>
+                                    </form>
+                                </details>
+                            }
+                        </td>
                         <td>
                             <form asp-action="SetThreshold" method="post" class="inv-inline">
                                 @Html.AntiForgeryToken()

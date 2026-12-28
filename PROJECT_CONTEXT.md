@@ -162,10 +162,21 @@ Convertir MarketplaceSync en un ERP omnicanal para vendedores, tomando UpSeller 
 
 - Las cuentas con la etiqueta `user_product_seller` deben mandar `family_name` en lugar de `title` y no aceptan `variations`. Se detecta por el rechazo de Mercado Libre (`body.required_fields … [family_name]`): no se creó nada, así que se reenvía una vez con el formato nuevo. Las cuentas con el formato anterior siguen igual.
 - `MercadoLibreListingClient`: `NeedsFamilyName`, `UseFamilyName`, `ReadSellerTitle` y `AdaptUpdateAsync` (al actualizar una publicación nueva nunca se manda `title`). Lo usan el formulario, el piloto con IA y el editor de publicaciones y títulos.
-- Una variante: se publica como producto, con su color o medida como atributo. **Varias variantes: todavía no se soporta** en estas cuentas (haría falta una publicación por variante); el formulario lo explica y no publica.
+- Una variante: se publica como producto, con su color o medida como atributo. Varias variantes: `VariantSplitService` separa el producto en uno por variante (SKU, piezas e historial se van con cada una) y cada uno se publica con el mismo nombre de familia.
 - Si Mercado Libre pide atributos de uno en uno, el piloto completa y reintenta hasta 3 veces; el formulario, hasta 2. Lo que no se sabe queda como «Falta», nunca se inventa.
 - Probado con pruebas automáticas, con Mercado Libre simulado y con una publicación real del usuario (27 dic 2026).
 - Fotos: el cambio a fondo blanco sin remove.bg solo se hace si el fondo es claro y parejo; con fondo oscuro o reflejos dañaba la pieza, así que se clasifica como `busy` y se conserva la original.
+
+## Fase 2: operación comercial (27 dic 2026)
+
+- **Vista previa** (`PublishPreview`, `PublishReviewService`): el formulario no manda nada a Mercado Libre sin `Confirmed`. Muestra foto (y la original si se cambió el fondo), precio, costo, comisión real, envío, retención, ganancia y advertencias. Pérdida, falta de costo, falta de foto o anuncio ya publicado son graves: a mano exigen `AcceptRisks`; el piloto automático no publica. «Completar con IA y revisar» termina en la vista previa. Los interruptores de publicación automática siguen igual (apagados).
+- **Rechazos** (`/ListingIncidents`, tabla `ListingIncidents`): cada rechazo o falta de confirmación del formulario y del piloto; el mismo error suma veces y se cierra al publicar.
+- **Inventario** (`InventoryStatusService`): disponible = `ProductVariant.Stock` (lo único que se publica); vendidas por enviar = lo descontado por pedidos `ToShip`; en camino = viajes sin recibir, listas aprobadas y compras; dañadas = `ProductVariant.DamagedStock` (apartar, recuperar, dar de baja; las devoluciones dañadas entran ahí).
+- **Repetidos** (`/Duplicates`, `DuplicateProductService`): mismo código de barras, mismo anuncio o misma marca y número de parte. Se queda el publicado; no une dos publicados. Copia del producto quitado en `ProductMerges`. Los colores separados de un mismo anuncio no son repetidos.
+- **Menú**: 11 secciones en `_Layout.cshtml`; ninguna pantalla se quitó.
+- `PrepareForMercadoLibre` calculaba con el dólar fijo en $18.50: ahora usa Costos de cruce.
+- Migración `AddPublishingOperations`: solo agrega (una columna y dos tablas).
+- Probado con pruebas automáticas, simulador y actualización con datos. Falta el cierre con un producto real de borrador a entregado.
 
 ## Verificación pendiente
 

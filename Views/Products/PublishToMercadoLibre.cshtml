@@ -75,7 +75,14 @@
         }
         @if (!string.IsNullOrWhiteSpace(Model.ListingTypeNote))
         {
-            <div class="mt-2 fw-semibold">@Model.ListingTypeNote Vuelve a pulsar Publicar.</div>
+            <div class="mt-2 fw-semibold">@Model.ListingTypeNote Vuelve a revisar y publicar.</div>
+        }
+        @if (Model.CanSplitVariants)
+        {
+            <form asp-action="SplitVariants" asp-route-id="@Model.ProductId" method="post" class="mt-2" data-busy="Separando…">
+                @Html.AntiForgeryToken()
+                <button type="submit" class="btn btn-primary btn-sm">Separar en un producto por variante</button>
+            </form>
         }
         @if (!string.IsNullOrWhiteSpace(Model.MercadoLibreRawError))
         {
@@ -697,7 +704,7 @@
                         <div>
                             <h5 class="fw-bold mb-1">Enviar publicación</h5>
                             <p class="text-muted mb-0">
-                                Al publicar, se enviará el producto a Mercado Libre usando la cuenta conectada.
+                                Primero verás la foto, el precio, los costos y tu ganancia. Nada se publica hasta que lo confirmes.
                             </p>
                         </div>
 
@@ -710,9 +717,8 @@
                             </a>
 
                             <button type="submit"
-                                    class="btn btn-success"
-                                    onclick="return confirm('¿Seguro que deseas publicar este producto en Mercado Libre?');">
-                                Publicar en Mercado Libre
+                                    class="btn btn-primary">
+                                @Html.Icon("eye") Ver antes de publicar
                             </button>
                         </div>
                     </div>

@@ -1,0 +1,79 @@
+@model IReadOnlyList<MarketplaceSync.Services.Products.DuplicateGroup>
+@{
+    ViewData["Title"] = "Productos repetidos";
+    async Task Item(MarketplaceSync.Services.Products.DuplicateProduct p, string label, string tone)
+    {
+        <div class="dup-item">
+            <span class="dup-thumb">@if (!string.IsNullOrWhiteSpace(p.ImageUrl)) { <img src="@p.ImageUrl" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" /> }</span>
+            <div class="min-w-0">
+                <span class="pill @tone">@label</span>
+                <a asp-controller="Products" asp-action="Details" asp-route-id="@p.Id" class="dup-title">@p.Title</a>
+                <span class="dup-meta">@p.Stock @(p.Stock == 1 ? "pieza" : "piezas") · @(p.Skus.Length == 0 ? "sin SKU" : p.Skus) · @p.Movements @(p.Movements == 1 ? "movimiento" : "movimientos")@(p.ItemId is null ? "" : $" · {p.ItemId}") · creado el @p.CreatedAt.AddHours(-7).ToString("dd/MM/yyyy")</span>
+            </div>
+        </div>
+        await Task.CompletedTask;
+    }
+}
+
+<header class="page-head">
+    <div class="page-head-text">
+        <h1 class="page-title">Productos repetidos</h1>
+        <p>Al unirlos se suman las piezas y se conservan movimientos, lotes, compras y preguntas. No cambia nada publicado, salvo el stock si aumentan las piezas.</p>
+    </div>
+</header>
+
+@if (Model.Count == 0)
+{
+    <div class="today-clear">
+        <span class="today-clear-mark" aria-hidden="true">✓</span>
+        <div>
+            <div class="fw-bold">No encontré productos repetidos</div>
+            <div class="text-muted small">Comparo código de barras, anuncio de la tienda, y marca con número de parte.</div>
+        </div>
+    </div>
+}
+@foreach (var group in Model)
+{
+    <section class="panel dup-group" aria-label="@group.Reason: @group.Keep.Title">
+        <div class="panel-head"><h2>@group.Reason</h2></div>
+        <div class="panel-body">
+            @{ await Item(group.Keep, "Se queda", "pill-ok"); }
+            @foreach (var other in group.Others)
+            {
+                <div class="dup-other">
+                    @{ await Item(other.Product, "Repetido", "pill-warn"); }
+                    @if (other.Blocker is null)
+                    {
+                        <form asp-action="Merge" method="post" class="dup-form" data-busy="Uniendo…">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="keepId" value="@group.Keep.Id" />
+                            <input type="hidden" name="removeId" value="@other.Product.Id" />
+                            <button type="submit" class="btn btn-primary btn-sm">Unir</button>
+                        </form>
+                    }
+                    else
+                    {
+                        <p class="dup-blocker">@Html.Icon("info", "icon-sm") @other.Blocker</p>
+                    }
+                </div>
+            }
+        </div>
+    </section>
+}
+
+@section Scripts {
+    <script>
+        // Unir no se deshace: el primer clic pide confirmación en el mismo botón.
+        document.querySelectorAll('.dup-form').forEach(function (form) {
+            form.addEventListener('submit', function (event) {
+                var button = form.querySelector('button');
+                if (form.dataset.confirmed === '1') return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                form.dataset.confirmed = '1';
+                button.textContent = 'Confirmar: no se puede deshacer';
+                setTimeout(function () { form.dataset.confirmed = ''; button.textContent = 'Unir'; }, 5000);
+            }, true);
+        });
+    </script>
+}

@@ -26,6 +26,8 @@ public class ProductVariant
     public decimal? Price { get; set; }
 
     public int Stock { get; set; }
+    /// <summary>Piezas dañadas que tienes pero no se venden ni se publican.</summary>
+    public int DamagedStock { get; set; }
     public int LowStockThreshold { get; set; } = 5;
 
     /// <summary>Piezas que no se publican (para no sobrevender); null = la reserva general de Automatización.</summary>

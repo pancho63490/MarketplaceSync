@@ -744,6 +744,107 @@ var product = await _context.Products
 [HttpGet]
 public async Task<IActionResult> PublishToMercadoLibre(int id, int? marketplaceAccountId = null)
 {
+    var model = await BuildPublishModelAsync(id, marketplaceAccountId);
+    return model is null ? NotFound() : View(model);
+}
+
+/// <summary>Vista previa de lo que ya está preparado. Si falta algún dato, manda al formulario.</summary>
+[HttpGet]
+public async Task<IActionResult> PublishPreview(int id, int? marketplaceAccountId = null)
+{
+    var model = await BuildPublishModelAsync(id, marketplaceAccountId);
+    if (model is null)
+        return NotFound();
+    ValidateRequiredMercadoLibreAttributes(model);
+    if (!ModelState.IsValid || !TryValidateModel(model) || model.MarketplaceAccountId is null)
+        return RedirectToAction(nameof(PublishToMercadoLibre), new { id, marketplaceAccountId });
+    var organizationId = await _organizationContext.RequireCurrentOrganizationIdAsync();
+    var product = await _context.Products.FirstAsync(x => x.Id == id && x.OrganizationId == organizationId);
+    return await PreviewAsync(model, product, organizationId);
+}
+
+/// <summary>Regresa de la vista previa al formulario sin perder lo escrito.</summary>
+[HttpPost]
+[ValidateAntiForgeryToken]
+public async Task<IActionResult> EditPublishDraft(PublishToMercadoLibreRequest input)
+{
+    var organizationId = await _organizationContext.RequireCurrentOrganizationIdAsync();
+    if (!await _context.Products.AnyAsync(x => x.Id == input.ProductId && x.OrganizationId == organizationId))
+        return NotFound();
+    ModelState.Clear();
+    await PopulateMarketplaceAccountsAsync(input, organizationId);
+    await RepopulateMercadoLibreAttributeOptionsAsync(input);
+    return View(nameof(PublishToMercadoLibre), input);
+}
+
+/// <summary>Un producto por color o medida, para las cuentas donde cada variante es su propia publicación.</summary>
+[HttpPost]
+[ValidateAntiForgeryToken]
+public async Task<IActionResult> SplitVariants(int id, [FromServices] MarketplaceSync.Services.Products.VariantSplitService splitter, CancellationToken cancellationToken)
+{
+    var organizationId = await _organizationContext.RequireCurrentOrganizationIdAsync(cancellationToken);
+    try
+    {
+        var (ids, error) = await splitter.SplitAsync(organizationId, id, cancellationToken);
+        if (error is not null)
+        {
+            TempData["Error"] = error;
+            return RedirectToAction(nameof(Variants), new { id });
+        }
+        TempData["Success"] = $"Listo: ahora son {ids.Count} productos, uno por variante, cada uno con su SKU, sus piezas y su historial. Publícalos uno por uno; Mercado Libre los junta en la misma página.";
+    }
+    catch (KeyNotFoundException)
+    {
+        return NotFound();
+    }
+    var title = await _context.Products.Where(x => x.Id == id).Select(x => x.Title).FirstOrDefaultAsync(cancellationToken);
+    return RedirectToAction(nameof(Index), new { q = title });
+}
+
+private async Task<IActionResult> PreviewAsync(PublishToMercadoLibreRequest input, Product product, Guid organizationId, bool mustAccept = false)
+{
+    var (review, variants, isUpdate) = await ReviewAsync(input, product, organizationId);
+    await PopulateMarketplaceAccountsAsync(input, organizationId);
+    return View("PublishPreview", new PublishPreviewViewModel
+    {
+        Input = input,
+        Review = review,
+        Variants = variants,
+        IsUpdate = isUpdate,
+        MustAccept = mustAccept,
+        AccountName = input.Accounts.FirstOrDefault(a => a.Value == input.MarketplaceAccountId?.ToString())?.Text,
+        OriginalImageUrl = string.Equals(input.ImageUrl, product.ImageUrl, StringComparison.Ordinal) ? product.OriginalImageUrl : null
+    });
+}
+
+private async Task<(MarketplaceSync.Services.Publishing.PublishReview Review, List<ProductVariant> Variants, bool IsUpdate)> ReviewAsync(
+    PublishToMercadoLibreRequest input, Product product, Guid organizationId)
+{
+    var variants = await _context.ProductVariants.AsNoTracking()
+        .Where(x => x.ProductId == product.Id && x.OrganizationId == organizationId && x.IsActive).OrderBy(x => x.Sku).ToListAsync();
+    var isUpdate = await _context.MarketplacePublications.AnyAsync(x => x.ProductId == product.Id && x.Marketplace == "MercadoLibre" &&
+        x.MarketplaceAccountId == input.MarketplaceAccountId && x.ExternalItemId != null && x.ExternalItemId != "");
+    string? accessToken = null;
+    try
+    {
+        accessToken = await _mercadoLibreAuthService.GetValidAccessTokenAsync(organizationId, input.MarketplaceAccountId!.Value);
+    }
+    catch (Exception exception) when (!HttpContext.RequestAborted.IsCancellationRequested)
+    {
+        _logger.LogInformation(exception, "Preview without the real Mercado Libre fee.");
+    }
+    // Con precios por variante se revisa la más barata: es la que menos deja.
+    var price = variants.Count(v => v.AttributesJson.Trim() != "{}") > 0 ? variants.Min(v => v.Price ?? input.Price) : input.Price;
+    var review = await HttpContext.RequestServices.GetRequiredService<MarketplaceSync.Services.Publishing.PublishReviewService>().ReviewAsync(
+        organizationId, product,
+        new(input.Title, price, input.Stock, input.CategoryId, input.ListingTypeId, input.ImageUrl, accessToken, variants.Count > 0,
+            input.UnitCost, input.ShippingCost, input.TaxRate, input.OtherCosts),
+        HttpContext.RequestAborted);
+    return (review, variants, isUpdate);
+}
+
+private async Task<PublishToMercadoLibreRequest?> BuildPublishModelAsync(int id, int? marketplaceAccountId)
+{
    var organizationId = await _organizationContext.RequireCurrentOrganizationIdAsync();
 
 var product = await _context.Products
@@ -751,7 +852,7 @@ var product = await _context.Products
     .FirstOrDefaultAsync(x => x.Id == id && x.OrganizationId == organizationId);
 
     if (product == null)
-        return NotFound();
+        return null;
 
     var isUsdSource = string.Equals(product.SourceCurrency, "USD", StringComparison.OrdinalIgnoreCase) ||
                       string.Equals(product.SourceMarketplace, "eBay", StringComparison.OrdinalIgnoreCase) ||
@@ -770,6 +871,8 @@ var product = await _context.Products
         initialPrice = pricing.SuggestedListingPriceMxn;
         initialUnitCost = pricing.LandedCostJuarezMxn;
     }
+    if (product.RealLandedCostMxn is > 0)
+        initialUnitCost = product.RealLandedCostMxn; // lo que de verdad costó en el último viaje
 
     var model = new PublishToMercadoLibreRequest
     {
@@ -849,7 +952,7 @@ var product = await _context.Products
         }
     }
 
-    return View(model);
+    return model;
 }
 
 [HttpPost]
@@ -1007,6 +1110,13 @@ var token = await _context.MercadoLibreTokens
         }
     }
 
+    // Nada se manda sin que el vendedor vea antes la foto, el precio, los costos y la ganancia.
+    if (!input.Confirmed)
+        return await PreviewAsync(input, product, organizationId);
+    if (!input.AcceptRisks && (await ReviewAsync(input, product, organizationId)).Review.HasBlocks)
+        return await PreviewAsync(input, product, organizationId, mustAccept: true);
+    var incidents = HttpContext.RequestServices.GetRequiredService<MarketplaceSync.Services.Publishing.ListingIncidentService>();
+
     // La cuenta ya usa el formato nuevo de Mercado Libre (se sabe por su primer rechazo).
     var usesFamily = false;
     Dictionary<string, object?> BuildPayload()
@@ -1136,6 +1246,8 @@ var token = await _context.MercadoLibreTokens
             input.ErrorMessage = updatingExistingItem
                 ? "Mercado Libre no confirmó el cambio. Revisa la publicación y vuelve a intentar en unos minutos."
                 : MarketplaceSync.Services.MercadoLibre.PublishGuard.NotConfirmed;
+            await incidents.RecordAsync(organizationId, product.Id, token.MarketplaceAccountId,
+                MarketplaceSync.Services.Publishing.ListingIncidentService.Unconfirmed, "Formulario", input.ErrorMessage, content);
             await PopulateMarketplaceAccountsAsync(input, organizationId);
             await RepopulateMercadoLibreAttributeOptionsAsync(input);
             return View(input);
@@ -1188,11 +1300,14 @@ var token = await _context.MercadoLibreTokens
         await RepopulateMercadoLibreAttributeOptionsAsync(input, missing.All);
         var flagged = FlagMissingAttributes(input, missing);
         input.ErrorMessage = variantsNeedOwnListing
-            ? $"Tu cuenta usa el formato nuevo de Mercado Libre, donde cada variante es su propia publicación, y este producto tiene {variants.Count}. Por ahora crea un producto por cada color o medida y publícalos por separado."
+            ? $"Tu cuenta usa el formato nuevo de Mercado Libre, donde cada variante es su propia publicación, y este producto tiene {variants.Count}. Sepáralo en un producto por variante; el SKU, las piezas y el historial se conservan."
             : "Mercado Libre rechazó la publicación: " +
             MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient.DescribeError(
                 content,
                 input.Attributes.GroupBy(a => a.Id).ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase));
+        input.CanSplitVariants = variantsNeedOwnListing;
+        await incidents.RecordAsync(organizationId, product.Id, token.MarketplaceAccountId,
+            MarketplaceSync.Services.Publishing.ListingIncidentService.Rejected, "Formulario", input.ErrorMessage, input.MercadoLibreRawError);
         ModelState.Clear();
         foreach (var index in flagged)
             ModelState.AddModelError($"Attributes[{index}].ValueName", "Mercado Libre pide este dato para publicar.");
@@ -1239,6 +1354,7 @@ var token = await _context.MercadoLibreTokens
         variants[0].Barcode = publishedGtin;
 
     await _context.SaveChangesAsync();
+    await incidents.ResolveAsync(organizationId, product.Id, token.MarketplaceAccountId);
 
     // La descripción se guarda en un recurso aparte de Mercado Libre.
     if (!string.IsNullOrWhiteSpace(input.Description) && !string.IsNullOrWhiteSpace(publication.ExternalItemId))
@@ -1927,16 +2043,10 @@ public async Task<IActionResult> PrepareForMercadoLibre(int id)
 
     if (product.SourcePrice.HasValue)
     {
-        if (string.Equals(product.SourceCurrency, "USD", StringComparison.OrdinalIgnoreCase))
-        {
-            // Temporal: tipo de cambio fijo + margen
-            publication.Price = Math.Round(product.SourcePrice.Value * 18.50m * 1.25m, 2);
-        }
-        else
-        {
-            // Si ya viene en MXN, solo agrega margen
-            publication.Price = Math.Round(product.SourcePrice.Value * 1.25m, 2);
-        }
+        // La misma cuenta de Costos de cruce que usa el resto de la app.
+        var settings = await _crossBorderPricingService.GetOrCreateSettingsAsync(organizationId);
+        if (MarketplaceSync.Services.Automation.ProductCost.Landed(product, settings, _crossBorderPricingService) is { } landed)
+            publication.Price = _crossBorderPricingService.SuggestPriceFromLandedCost(landed, settings);
     }
 
     publication.UpdatedAt = DateTime.UtcNow;
@@ -2071,10 +2181,11 @@ public async Task<IActionResult> TranslateTitles(CancellationToken cancellationT
 public async Task<IActionResult> CompleteWithAi(int id, bool publish = false)
 {
     var organizationId = await _organizationContext.RequireCurrentOrganizationIdAsync();
-    return await RunAutopilotAndRedirectAsync(organizationId, id, publish);
+    // A mano, la IA completa y la vista previa enseña el resultado: se publica con un clic, ya revisado.
+    return await RunAutopilotAndRedirectAsync(organizationId, id, publish: false, preview: publish);
 }
 
-private async Task<IActionResult> RunAutopilotAndRedirectAsync(Guid organizationId, int productId, bool publish)
+private async Task<IActionResult> RunAutopilotAndRedirectAsync(Guid organizationId, int productId, bool publish, bool preview = false)
 {
     MarketplaceSync.Services.Ai.AutopilotResult result;
     try
@@ -2106,7 +2217,7 @@ private async Task<IActionResult> RunAutopilotAndRedirectAsync(Guid organization
     if (!result.AiConfigured)
         TempData["Error"] = "La IA no está configurada: agrega la variable Anthropic__ApiKey en las variables del servidor para que escriba títulos, descripciones y atributos.";
 
-    return RedirectToAction(nameof(PublishToMercadoLibre), new { id = productId });
+    return RedirectToAction(preview && result.Ready ? nameof(PublishPreview) : nameof(PublishToMercadoLibre), new { id = productId });
 }
 
 

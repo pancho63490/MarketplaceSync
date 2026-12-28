@@ -1,0 +1,149 @@
+@model MarketplaceSync.Web.ViewModels.PublishPreviewViewModel
+@using System.Globalization
+@{
+    ViewData["Title"] = "Revisar antes de publicar";
+    var mx = CultureInfo.GetCultureInfo("es-MX");
+    var i = Model.Input;
+    var r = Model.Review;
+    string Mxn(decimal v) => v.ToString("C2", mx);
+    var typeName = i.ListingTypeId switch { "gold_pro" => "Premium (con meses sin intereses)", "gold_special" => "Clásica", "free" => "Gratuita", _ => i.ListingTypeId };
+    var filled = i.Attributes.Where(a => !string.IsNullOrWhiteSpace(a.ValueName) || !string.IsNullOrWhiteSpace(a.ValueId)).ToList();
+    string Value(MarketplaceSync.Web.ViewModels.MercadoLibreAttributeInput a) =>
+        !string.IsNullOrWhiteSpace(a.ValueName) ? a.ValueName : a.Values.FirstOrDefault(v => v.Id == a.ValueId)?.Name ?? a.ValueId ?? "";
+}
+
+<header class="page-head">
+    <div class="page-head-text">
+        <h1 class="page-title">@(Model.IsUpdate ? "Revisa los cambios" : "Revisa antes de publicar")</h1>
+        <p>Así lo mandaré a Mercado Libre@(string.IsNullOrWhiteSpace(Model.AccountName) ? "" : $", a la cuenta {Model.AccountName}"). Todavía no se publica nada.</p>
+    </div>
+</header>
+
+<form asp-action="PublishToMercadoLibre" method="post" class="pv-form" data-busy="Publicando…">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="Confirmed" value="true" />
+    @* Todo lo capturado viaja con la confirmación: se publica exactamente lo que se ve aquí. *@
+    <input type="hidden" name="ProductId" value="@i.ProductId" />
+    <input type="hidden" name="MarketplaceAccountId" value="@i.MarketplaceAccountId" />
+    <input type="hidden" name="Title" value="@i.Title" />
+    <input type="hidden" name="Description" value="@i.Description" />
+    <input type="hidden" name="Price" value="@i.Price" />
+    <input type="hidden" name="Stock" value="@i.Stock" />
+    <input type="hidden" name="CurrencyId" value="@i.CurrencyId" />
+    <input type="hidden" name="CategoryId" value="@i.CategoryId" />
+    <input type="hidden" name="Condition" value="@i.Condition" />
+    <input type="hidden" name="ListingTypeId" value="@i.ListingTypeId" />
+    <input type="hidden" name="ImageUrl" value="@i.ImageUrl" />
+    <input type="hidden" name="Brand" value="@i.Brand" />
+    <input type="hidden" name="Model" value="@i.Model" />
+    <input type="hidden" name="UnitCost" value="@i.UnitCost" />
+    <input type="hidden" name="ShippingCost" value="@i.ShippingCost" />
+    <input type="hidden" name="OtherCosts" value="@i.OtherCosts" />
+    <input type="hidden" name="TaxRate" value="@i.TaxRate" />
+    <input type="hidden" name="GtinSource" value="@i.GtinSource" />
+    <input type="hidden" name="AttributesLoaded" value="@(i.AttributesLoaded ? "true" : "false")" />
+    @for (var n = 0; n < i.Attributes.Count; n++)
+    {
+        var a = i.Attributes[n];
+        <input type="hidden" name="Attributes[@n].Id" value="@a.Id" />
+        <input type="hidden" name="Attributes[@n].Name" value="@a.Name" />
+        <input type="hidden" name="Attributes[@n].Required" value="@(a.Required ? "true" : "false")" />
+        <input type="hidden" name="Attributes[@n].Conditional" value="@(a.Conditional ? "true" : "false")" />
+        <input type="hidden" name="Attributes[@n].Flagged" value="@(a.Flagged ? "true" : "false")" />
+        <input type="hidden" name="Attributes[@n].AutoFilled" value="@(a.AutoFilled ? "true" : "false")" />
+        <input type="hidden" name="Attributes[@n].ValueType" value="@a.ValueType" />
+        <input type="hidden" name="Attributes[@n].ValueId" value="@a.ValueId" />
+        <input type="hidden" name="Attributes[@n].ValueName" value="@a.ValueName" />
+    }
+
+    @if (r.Warnings.Count > 0)
+    {
+        <section class="panel pv-warnings @(r.HasBlocks ? "is-bad" : "")" aria-labelledby="pv-warn">
+            <div class="panel-head"><h2 id="pv-warn">@Html.Icon("triangle-alert") Revisa esto</h2></div>
+            <ul>
+                @foreach (var warning in r.Warnings)
+                {
+                    <li class="@(warning.Blocks ? "is-bad" : "")">@Html.Icon("circle-alert", "icon-sm") <span>@warning.Message</span></li>
+                }
+            </ul>
+        </section>
+    }
+
+    <div class="pv-grid">
+        <section class="panel" aria-labelledby="pv-item">
+            <div class="panel-head"><h2 id="pv-item">Lo que verá el comprador</h2></div>
+            <div class="panel-body">
+                <div class="pv-photos">
+                    @if (string.IsNullOrWhiteSpace(i.ImageUrl))
+                    {
+                        <div class="pv-nophoto">@Html.Icon("image", "icon-lg") Sin foto</div>
+                    }
+                    else
+                    {
+                        <figure><img src="@i.ImageUrl" alt="Foto que se publicará" referrerpolicy="no-referrer" />@if (Model.OriginalImageUrl is not null) { <figcaption>Se publica esta</figcaption> }</figure>
+                    }
+                    @if (Model.OriginalImageUrl is not null)
+                    {
+                        <figure><img src="@Model.OriginalImageUrl" alt="Foto original" referrerpolicy="no-referrer" /><figcaption>Original</figcaption></figure>
+                    }
+                </div>
+                <h3 class="pv-title">@i.Title</h3>
+                <div class="pv-price">@i.Price.ToString("C0", mx) <span>@i.CurrencyId</span></div>
+                <dl class="facts mt-3">
+                    <div><dt>Piezas</dt><dd>@i.Stock</dd></div>
+                    <div><dt>Condición</dt><dd>@(i.Condition == "new" ? "Nuevo" : i.Condition == "used" ? "Usado" : "Sin especificar")</dd></div>
+                    <div><dt>Tipo</dt><dd>@typeName</dd></div>
+                    <div><dt>Categoría</dt><dd>@i.CategoryId</dd></div>
+                    @foreach (var a in filled.Take(12))
+                    {
+                        <div><dt>@a.Name</dt><dd>@Value(a)</dd></div>
+                    }
+                </dl>
+                @if (Model.Variants.Any(v => v.AttributesJson.Trim() != "{}"))
+                {
+                    <div class="table-wrap mt-3">
+                        <table class="data-table"><thead><tr><th>SKU</th><th class="num">Precio</th><th class="num">Tienes</th></tr></thead>
+                            <tbody>@foreach (var v in Model.Variants) { <tr><td>@v.Sku</td><td class="num">@Mxn(v.Price ?? i.Price)</td><td class="num">@v.Stock</td></tr> }</tbody></table>
+                    </div>
+                }
+                @if (!string.IsNullOrWhiteSpace(i.Description))
+                {
+                    <details class="mt-3"><summary>Ver descripción</summary><div class="pv-description">@i.Description</div></details>
+                }
+            </div>
+        </section>
+
+        <section class="panel" aria-labelledby="pv-money">
+            <div class="panel-head"><h2 id="pv-money">Lo que te queda por pieza</h2></div>
+            <div class="panel-body">
+                <dl class="pv-money">
+                    <div><dt>Precio de venta</dt><dd>@Mxn(r.PriceMxn)</dd></div>
+                    <div><dt>Te cuesta en Juárez <small>@(r.CostMxn is null ? "" : r.CostIsReal ? "real del viaje" : "estimado o escrito por ti")</small></dt><dd>@(r.CostMxn is { } cost ? "−" + Mxn(cost) : "No lo sé")</dd></div>
+                    <div><dt>Comisión de Mercado Libre <small>@(r.FeeIsReal ? "la real" : "estimada")</small></dt><dd>−@Mxn(r.FeeMxn)</dd></div>
+                    <div><dt>@(r.PriceMxn >= 299 ? "Envío a tu cargo" : "Cargo fijo de Mercado Libre")</dt><dd>−@Mxn(r.ShippingOrFixedFeeMxn)</dd></div>
+                    <div><dt>Retención de impuestos <small>@r.TaxPercent.ToString("0.##", mx)%</small></dt><dd>−@Mxn(r.TaxMxn)</dd></div>
+                    @if (r.OtherCostsMxn > 0) { <div><dt>Otros costos</dt><dd>−@Mxn(r.OtherCostsMxn)</dd></div> }
+                    <div class="pv-total @(r.ProfitMxn is null ? "" : r.ProfitMxn < 0 ? "is-bad" : "is-ok")">
+                        <dt>Ganancia estimada</dt>
+                        <dd>@(r.ProfitMxn is { } profit ? Mxn(profit) : "Falta el costo")@if (r.MarginPercent is { } margin) { <small>@margin.ToString("0.#", mx)% del precio</small> }</dd>
+                    </div>
+                </dl>
+                @if (r.SuggestedPriceMxn is { } suggested)
+                {
+                    <p class="small text-muted mb-0 mt-3">Precio sugerido con tus Costos de cruce: <strong>@suggested.ToString("C0", mx)</strong>.</p>
+                }
+            </div>
+            <div class="pv-actions">
+                @if (r.HasBlocks)
+                {
+                    <label class="pv-accept @(Model.MustAccept ? "is-required" : "")">
+                        <input type="checkbox" class="form-check-input" name="AcceptRisks" value="true" required />
+                        <span>Leí las advertencias en rojo y aun así quiero publicarlo.</span>
+                    </label>
+                }
+                <button type="submit" class="btn btn-primary">@Html.Icon("send") @(Model.IsUpdate ? "Guardar en Mercado Libre" : "Publicar ahora")</button>
+                <button type="submit" class="btn btn-outline-secondary" formaction="@Url.Action("EditPublishDraft", "Products")" formnovalidate data-no-busy>@Html.Icon("pencil") Corregir datos</button>
+            </div>
+        </section>
+    </div>
+</form>

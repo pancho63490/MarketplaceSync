@@ -1,0 +1,54 @@
+@model MarketplaceSync.Web.Controllers.ListingIncidentsViewModel
+@{
+    ViewData["Title"] = "Rechazos";
+}
+
+<header class="page-head">
+    <div class="page-head-text">
+        <h1 class="page-title">Rechazos</h1>
+        <p>Lo que Mercado Libre no aceptó o no confirmó. Al publicarse, el producto pasa solo a Resueltos.</p>
+    </div>
+</header>
+
+<nav class="pl-chips mb-3" aria-label="Ver">
+    <a class="pub-chip @(Model.ShowClosed ? "" : "active")" asp-action="Index">Por resolver <span>@Model.OpenCount</span></a>
+    <a class="pub-chip @(Model.ShowClosed ? "active" : "")" asp-action="Index" asp-route-closed="true">Resueltos <span>@Model.ClosedCount</span></a>
+</nav>
+
+@if (Model.Rows.Count == 0)
+{
+    <div class="today-clear">
+        <span class="today-clear-mark" aria-hidden="true">✓</span>
+        <div>
+            <div class="fw-bold">@(Model.ShowClosed ? "Todavía no hay resueltos" : "No hay rechazos por resolver")</div>
+            <div class="text-muted small">Si Mercado Libre rechaza una publicación, aquí queda el motivo.</div>
+        </div>
+    </div>
+}
+else
+{
+    <ul class="inc-list panel">
+        @foreach (var row in Model.Rows)
+        {
+            <li>
+                <div class="min-w-0">
+                    <span class="pill @(row.ResolvedAt is not null ? row.Resolution == "published" ? "pill-ok" : "" : row.Kind == "unconfirmed" ? "pill-warn" : "pill-bad")">@(row.ResolvedAt is not null ? row.Resolution == "published" ? "Publicado" : "Descartado" : row.Kind == "unconfirmed" ? "Sin confirmar" : "Rechazado")</span>
+                    <a asp-controller="Products" asp-action="Details" asp-route-id="@row.ProductId" class="inc-title">@(row.Product.Title ?? "Producto sin título")</a>
+                    <p class="inc-message">@row.Message</p>
+                    <span class="inc-meta">@row.LastAt.AddHours(-7).ToString("dd/MM/yyyy HH:mm") · @row.Source@(row.Times > 1 ? $" · {row.Times} veces" : "")</span>
+                    @if (!string.IsNullOrWhiteSpace(row.RawError))
+                    {
+                        <details class="small"><summary>Mensaje original de Mercado Libre</summary><pre>@row.RawError</pre></details>
+                    }
+                </div>
+                @if (row.ResolvedAt is null)
+                {
+                    <div class="inc-actions">
+                        <a asp-controller="Products" asp-action="PublishToMercadoLibre" asp-route-id="@row.ProductId" asp-route-marketplaceAccountId="@row.MarketplaceAccountId" class="btn btn-primary btn-sm">Corregir</a>
+                        <form asp-action="Dismiss" asp-route-id="@row.Id" method="post">@Html.AntiForgeryToken()<button type="submit" class="btn btn-link btn-sm">Descartar</button></form>
+                    </div>
+                }
+            </li>
+        }
+    </ul>
+}

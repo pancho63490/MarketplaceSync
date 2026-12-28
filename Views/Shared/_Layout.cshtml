@@ -19,60 +19,89 @@
         "Orders" => (badges.OrdersToShip == 1 ? "1 pedido por enviar" : $"{badges.OrdersToShip} pedidos por enviar") + (badges.LateOrders > 0 ? $", {badges.LateOrders} atrasado(s)" : ""),
         _ => ""
     };
+    bool IsUrgent(string controller) => controller == "Orders" && badges.LateOrders > 0 || controller == "PostSale" && badges.OpenClaims > 0;
     var userName = User.Identity?.Name ?? "";
     var userInitial = string.IsNullOrEmpty(userName) ? "?" : userName[..1].ToUpperInvariant();
 
     // Menú único: la barra lateral y el menú de celular se generan de esta misma lista.
     // (Controller, Action, Icono, Texto)
+    // Once secciones; las que tienen varias pantallas se abren y muestran la que estás usando.
     var menu = isAuthenticated
-        ? new (string Title, (string Controller, string Action, string Icon, string Label)[] Items)[]
+        ? new (string Title, string Icon, (string Controller, string Action, string Icon, string Label)[] Items)[]
         {
-            ("", new[]
+            ("Inicio", "house", new[]
             {
-                ("Home", "Index", "house", "Hoy")
+                ("Home", "Index", "house", "Hoy"),
+                ("Metrics", "Index", "chart-column", "Métricas")
             }),
-            ("Vender", new[]
+            ("Investigación", "trending-up", new[]
+            {
+                ("MarketInsights", "Index", "trending-up", "Más vendidos MX"),
+                ("WatchedCategories", "Index", "radar", "Categorías a vigilar"),
+                ("Competitors", "Index", "store", "Competencia"),
+                ("Agent", "Index", "bot", "Agente de importación")
+            }),
+            ("Compras", "shopping-cart", new[]
+            {
+                ("Purchasing", "Index", "shopping-cart", "Qué comprar")
+            }),
+            ("Importaciones", "truck", new[]
+            {
+                ("Trips", "Index", "truck", "Viajes y paquetes"),
+                ("CrossBorder", "Index", "calculator", "Costos de cruce")
+            }),
+            ("Productos", "package", new[]
+            {
+                ("Products", "Index", "package", "Productos"),
+                ("Duplicates", "Index", "package-open", "Repetidos"),
+                ("Photos", "Index", "image", "Fotos")
+            }),
+            ("Publicaciones", "store", new[]
+            {
+                ("Publications", "Index", "store", "Publicados"),
+                ("ListingIncidents", "Index", "circle-alert", "Rechazos"),
+                ("Promotions", "Index", "badge-percent", "Promociones"),
+                ("Ads", "Index", "megaphone", "Publicidad"),
+                ("Quality", "Index", "gauge", "Calidad y catálogo")
+            }),
+            ("Inventario", "boxes", new[]
+            {
+                ("Inventory", "Index", "boxes", "Inventario")
+            }),
+            ("Pedidos", "receipt", new[]
             {
                 ("Orders", "Index", "receipt", "Pedidos"),
                 ("Questions", "Index", "message-circle-question", "Preguntas"),
-                ("PostSale", "Index", "message-circle", "Postventa"),
-                ("Products", "Index", "package", "Productos"),
-                ("Publications", "Index", "store", "Publicados"),
-                ("Promotions", "Index", "badge-percent", "Promociones"),
-                ("Ads", "Index", "megaphone", "Publicidad"),
-                ("Quality", "Index", "gauge", "Calidad y catálogo"),
-                ("Photos", "Index", "image", "Fotos"),
-                ("Inventory", "Index", "boxes", "Inventario"),
-                ("Metrics", "Index", "chart-column", "Métricas"),
-                ("Finance", "Index", "circle-dollar-sign", "Gastos y ganancia"),
-                ("Invoices", "Index", "receipt", "Facturas"),
-                ("Money", "Index", "badge-dollar-sign", "Dinero")
+                ("PostSale", "Index", "message-circle", "Postventa")
             }),
-            ("Comprar en EE.UU.", new[]
+            ("Finanzas", "circle-dollar-sign", new[]
             {
-                ("Trips", "Index", "truck", "Viajes y paquetes"),
-                ("Purchasing", "Index", "shopping-cart", "Qué comprar"),
-                ("WatchedCategories", "Index", "radar", "Categorías a vigilar"),
-                ("Agent", "Index", "bot", "Agente de importación"),
-                ("Competitors", "Index", "store", "Competencia"),
-                ("MarketInsights", "Index", "trending-up", "Más vendidos MX"),
-                ("CrossBorder", "Index", "calculator", "Costos de cruce")
+                ("Finance", "Index", "circle-dollar-sign", "Gastos y ganancia"),
+                ("Money", "Index", "badge-dollar-sign", "Dinero"),
+                ("Invoices", "Index", "receipt", "Facturas")
             }),
-            ("Configuración", new[]
+            ("Automatizaciones", "bot", new[]
+            {
+                ("Automation", "Index", "bot", "Automático")
+            }),
+            ("Configuración", "settings", new[]
             {
                 ("MercadoLibre", "Status", "link", "Cuentas de Mercado Libre"),
-                ("Notifications", "Index", "bell", "Avisos por Telegram"),
-                ("Automation", "Index", "bot", "Automático")
+                ("Notifications", "Index", "bell", "Avisos por Telegram")
             })
         }
-        : new (string Title, (string Controller, string Action, string Icon, string Label)[] Items)[]
+        : new (string Title, string Icon, (string Controller, string Action, string Icon, string Label)[] Items)[]
         {
-            ("Acceso", new[]
+            ("Acceso", "arrow-right", new[]
             {
                 ("Account", "Login", "arrow-right", "Iniciar sesión"),
                 ("Account", "Register", "plus", "Crear cuenta")
             })
         };
+
+    // Pantallas que no están en el menú marcan la sección a la que pertenecen.
+    if (currentController is "Titles" or "BulkEdit")
+        currentController = "Publications";
 
     string IsActive(string controller, string? action = null)
     {
@@ -121,30 +150,45 @@
     async Task RenderNav()
     {
         await Task.CompletedTask;
-        foreach (var menuSection in menu)
+        <nav class="nav-group" aria-label="Menú principal">
+        @foreach (var part in menu)
         {
-            <nav class="nav-group" aria-label="@(string.IsNullOrEmpty(menuSection.Title) ? "Inicio" : menuSection.Title)">
-                @if (!string.IsNullOrEmpty(menuSection.Title))
-                {
-                    <div class="nav-group-title">@menuSection.Title</div>
-                }
-                @foreach (var item in menuSection.Items)
+            var isOpen = part.Items.Any(i => IsActive(i.Controller, i.Action) == "active");
+            var total = part.Items.Sum(i => BadgeFor(i.Controller));
+            if (part.Items.Length == 1)
+            {
+                var only = part.Items[0];
+                <a class="nav-item-link @(isOpen ? "active" : "")" asp-controller="@only.Controller" asp-action="@only.Action" aria-current="@(isOpen ? "page" : null)">
+                    <span class="nav-icon">@Html.Icon(part.Icon)</span><span>@part.Title</span>
+                </a>
+                continue;
+            }
+            <details class="nav-section" open="@isOpen">
+                <summary class="nav-item-link">
+                    <span class="nav-icon">@Html.Icon(part.Icon)</span>
+                    <span>@part.Title</span>
+                    @if (total > 0)
+                    {
+                        <span class="nav-badge nav-badge-sum @(part.Items.Any(i => IsUrgent(i.Controller)) ? "is-bad" : "")" title="@string.Join(" · ", part.Items.Where(i => BadgeFor(i.Controller) > 0).Select(i => BadgeTitle(i.Controller)))">@(total > 99 ? "99+" : total.ToString())</span>
+                    }
+                    <span class="nav-chevron">@Html.Icon("chevron-right")</span>
+                </summary>
+                <div class="nav-sub">
+                @foreach (var item in part.Items)
                 {
                     var active = IsActive(item.Controller, item.Action);
-                    <a class="nav-item-link @active"
-                       asp-controller="@item.Controller"
-                       asp-action="@item.Action"
-                       aria-current="@(active == "active" ? "page" : null)">
-                        <span class="nav-icon">@Html.Icon(item.Icon)</span>
+                    <a class="nav-item-link @active" asp-controller="@item.Controller" asp-action="@item.Action" aria-current="@(active == "active" ? "page" : null)">
                         <span>@item.Label</span>
                         @if (BadgeFor(item.Controller) is > 0 and var count)
                         {
-                            <span class="nav-badge @(item.Controller == "Orders" && badges.LateOrders > 0 || item.Controller == "PostSale" && badges.OpenClaims > 0 ? "is-bad" : "")" title="@BadgeTitle(item.Controller)">@(count > 99 ? "99+" : count.ToString())<span class="visually-hidden"> — @BadgeTitle(item.Controller)</span></span>
+                            <span class="nav-badge @(IsUrgent(item.Controller) ? "is-bad" : "")" title="@BadgeTitle(item.Controller)">@(count > 99 ? "99+" : count.ToString())</span>
                         }
                     </a>
                 }
-            </nav>
+                </div>
+            </details>
         }
+        </nav>
     }
 
     async Task RenderAccount()

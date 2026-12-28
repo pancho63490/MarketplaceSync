@@ -32,7 +32,7 @@ public sealed class ReturnRestockService
     public static readonly (string Id, string Label, string Help)[] Conditions =
     {
         ("good", "Llegó bien: vuelve a la venta", "Se suma al stock y se actualiza en Mercado Libre."),
-        ("damaged", "Llegó dañada o incompleta", "Se registra la devolución pero no se suma al stock.")
+        ("damaged", "Llegó dañada o incompleta", "Se registra la devolución y la pieza queda en Dañadas; no se vende.")
     };
 
     public static string ConditionLabel(string? id) => id switch
@@ -76,10 +76,33 @@ public sealed class ReturnRestockService
         var order = await _context.SalesOrders.AsNoTracking().Include(o => o.Items)
             .FirstAsync(o => o.Id == orderId, cancellationToken);
         var units = 0;
+        var damaged = 0;
         var touched = new List<int>();
         var unmatched = 0;
         var alreadyBack = 0;
         var noSale = 0;
+
+        if (condition == "damaged")
+        {
+            // La pieza regresó pero no se puede vender: queda apartada en Dañadas.
+            var net = await NetByVariantAsync(orderId, cancellationToken);
+            var ids = net.Where(n => n.Value < 0).Select(n => n.Key).ToList();
+            foreach (var variant in await _context.ProductVariants.Where(v => v.OrganizationId == org && ids.Contains(v.Id)).ToListAsync(cancellationToken))
+            {
+                var qty = Math.Min(-net[variant.Id], order.Items.Where(i => string.Equals(i.SellerSku?.Trim(), variant.Sku, StringComparison.OrdinalIgnoreCase)).Sum(i => i.Quantity));
+                if (qty <= 0)
+                    continue;
+                variant.DamagedStock += qty;
+                variant.UpdatedAt = DateTime.UtcNow;
+                damaged += qty;
+                _context.InventoryMovements.Add(new InventoryMovement
+                {
+                    OrganizationId = org, ProductVariantId = variant.Id, Type = "ReturnDamaged", QuantityDelta = 0, StockAfter = variant.Stock,
+                    ReferenceKey = $"return-damaged:{claim.ExternalId}:{variant.Id}",
+                    Notes = $"{qty} dañadas por la devolución del pedido #{order.ExternalOrderId}", CreatedByUserId = userId, CreatedAt = DateTime.UtcNow
+                });
+            }
+        }
 
         if (condition == "good")
         {
@@ -127,7 +150,8 @@ public sealed class ReturnRestockService
             _stockSync.RequestPush(touched.Distinct());
 
         if (condition == "damaged")
-            return ("Devolución registrada como dañada: no se sumó al stock.", null);
+            return ("Devolución registrada como dañada: no se sumó a lo disponible." +
+                    (damaged > 0 ? $" {(damaged == 1 ? "Quedó 1 pieza" : $"Quedaron {damaged} piezas")} en Dañadas, en Inventario." : ""), null);
         var message = units > 0
             ? $"Listo: {units} {(units == 1 ? "pieza regresó" : "piezas regresaron")} al inventario y el stock se actualiza en Mercado Libre."
             : "Devolución registrada.";

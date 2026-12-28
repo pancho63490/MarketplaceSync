@@ -60,6 +60,8 @@ namespace MarketplaceSync.Web.Data
         public DbSet<MarketplaceSync.Web.Models.PostSale.MessageTemplate> MessageTemplates { get; set; }
         public DbSet<MarketplaceSync.Web.Models.PostSale.OrderClaim> OrderClaims { get; set; }
         public DbSet<MarketplaceSync.Web.Models.Agents.AgentStep> AgentSteps { get; set; }
+        public DbSet<MarketplaceSync.Web.Models.Marketplace.ListingIncident> ListingIncidents { get; set; }
+        public DbSet<ProductMerge> ProductMerges { get; set; }
         public DbSet<DataProtectionKey> DataProtectionKeys { get; set; }
 
         protected override void OnModelCreating(ModelBuilder builder)
@@ -384,6 +386,12 @@ namespace MarketplaceSync.Web.Data
             {
                 entity.HasIndex(x => new { x.OrganizationId, x.SellerId }).IsUnique();
             });
+            builder.Entity<MarketplaceSync.Web.Models.Marketplace.ListingIncident>(entity =>
+            {
+                entity.HasIndex(x => new { x.OrganizationId, x.ResolvedAt, x.LastAt });
+                entity.HasOne(x => x.Product).WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
+            });
+            builder.Entity<ProductMerge>(entity => entity.HasIndex(x => new { x.OrganizationId, x.CreatedAt }));
             builder.Entity<MarketplaceSync.Web.Models.Automation.JobRun>(entity => entity.HasIndex(x => new { x.Job, x.Id }));
 
             builder.Entity<MarketplaceSync.Web.Models.Purchasing.SupplyTrip>(entity =>

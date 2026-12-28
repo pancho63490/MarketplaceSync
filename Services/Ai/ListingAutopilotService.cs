@@ -354,6 +354,15 @@ public sealed class ListingAutopilotService : IListingAutopilotService
             {
                 missing.Add("Tiene variantes: publícalo desde el formulario para elegir las combinaciones");
             }
+            else if (await BlockedByReviewAsync(organizationId, product, publication, accessToken, activeVariants.Count > 0, cancellationToken) is { Count: > 0 } risks)
+            {
+                // Nadie verá la vista previa: con una advertencia grave se queda como borrador.
+                missing.AddRange(risks);
+                publication.AutopilotNotes = Truncate("Falta: " + string.Join("; ", risks), 1000);
+                product.Status = "NeedsReview";
+                ready = false;
+                await _context.SaveChangesAsync(cancellationToken);
+            }
             else
             {
                 // Solo un tipo de publicación que la cuenta pueda usar en esta categoría.
@@ -393,6 +402,10 @@ public sealed class ListingAutopilotService : IListingAutopilotService
                     cancellationToken,
                     MercadoLibreListingClient.PublishMark(product.Id));
 
+                Task RecordIncidentAsync(string kind, string? message, string? raw) =>
+                    _services.GetService<Publishing.ListingIncidentService>()?.RecordAsync(
+                        organizationId, product.Id, accountId, kind, "Piloto con IA", message ?? string.Empty, raw, cancellationToken) ?? Task.CompletedTask;
+
                 var guard = _services.GetRequiredService<PublishGuard>();
                 var claim = await guard.ClaimAsync(publication, organizationId, accessToken, cancellationToken);
                 if (claim.Message is not null)
@@ -409,6 +422,7 @@ public sealed class ListingAutopilotService : IListingAutopilotService
                 catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
                 {
                     _logger.LogWarning(exception, "Publishing product {ProductId} was not confirmed.", product.Id);
+                    await RecordIncidentAsync(Publishing.ListingIncidentService.Unconfirmed, PublishGuard.NotConfirmed, null);
                     missing.Add(PublishGuard.NotConfirmed);
                     return new AutopilotResult(product.Id, ready, false, publication.Permalink, done, missing, _claude.IsConfigured, enrichment.ProcessingEngine);
                 }
@@ -427,6 +441,7 @@ public sealed class ListingAutopilotService : IListingAutopilotService
                     catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
                     {
                         _logger.LogWarning(exception, "Publishing product {ProductId} was not confirmed.", product.Id);
+                        await RecordIncidentAsync(Publishing.ListingIncidentService.Unconfirmed, PublishGuard.NotConfirmed, null);
                         missing.Add(PublishGuard.NotConfirmed);
                         return new AutopilotResult(product.Id, ready, false, publication.Permalink, done, missing, _claude.IsConfigured, enrichment.ProcessingEngine);
                     }
@@ -446,6 +461,8 @@ public sealed class ListingAutopilotService : IListingAutopilotService
                     publication.AttributesJson = JsonSerializer.Serialize(attributes.Where(a => a.Id != "SELLER_SKU"));
                     product.LastErrorMessage = null;
                     done.Add("Publicado en Mercado Libre");
+                    if (_services.GetService<Publishing.ListingIncidentService>() is { } history)
+                        await history.ResolveAsync(organizationId, product.Id, accountId, cancellationToken);
                     await ProposeCompatibilitiesAsync(organizationId, product, publication, done, cancellationToken);
                 }
                 else
@@ -454,6 +471,7 @@ public sealed class ListingAutopilotService : IListingAutopilotService
                     publication.AutopilotNotes = Truncate("Mercado Libre rechazó la publicación: " + result.ErrorMessage, 1000);
                     product.LastErrorMessage = Truncate(result.ErrorMessage ?? "Error al publicar", 1000);
                     product.LastErrorAt = DateTime.UtcNow;
+                    await RecordIncidentAsync(Publishing.ListingIncidentService.Rejected, "Mercado Libre rechazó la publicación: " + result.ErrorMessage, result.RawError);
                 }
 
                 await _context.SaveChangesAsync(cancellationToken);
@@ -461,6 +479,17 @@ public sealed class ListingAutopilotService : IListingAutopilotService
         }
 
         return new AutopilotResult(product.Id, ready, published, permalink, done, missing, _claude.IsConfigured, enrichment.ProcessingEngine);
+    }
+
+    private async Task<List<string>> BlockedByReviewAsync(Guid organizationId, Product product,
+        MarketplaceSync.Web.Models.Marketplace.MarketplacePublication publication, string accessToken, bool hasOwnStock, CancellationToken cancellationToken)
+    {
+        if (_services.GetService<Publishing.PublishReviewService>() is not { } reviews)
+            return new List<string>();
+        var review = await reviews.ReviewAsync(organizationId, product, new Publishing.PublishDraft(
+            product.Title, publication.Price!.Value, publication.Stock!.Value, publication.CategoryId,
+            publication.ListingTypeId ?? MercadoLibreListingClient.DefaultListingTypeId, product.ImageUrl, accessToken, hasOwnStock), cancellationToken);
+        return review.Warnings.Where(w => w.Blocks).Select(w => w.Message).ToList();
     }
 
     /// <summary>Atributos guardados en la publicación (para reutilizarlos o precargar el formulario).</summary>

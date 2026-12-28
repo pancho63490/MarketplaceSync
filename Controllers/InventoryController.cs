@@ -33,6 +33,7 @@ public sealed class InventoryController : Controller
     public async Task<IActionResult> Index(
         string? search,
         bool lowStockOnly,
+        [FromServices] MarketplaceSync.Services.Inventory.InventoryStatusService statusService,
         CancellationToken cancellationToken)
     {
         var organizationId = await _organizationContext
@@ -75,6 +76,7 @@ public sealed class InventoryController : Controller
             {
                 TotalVariants = group.Count(),
                 TotalUnits = group.Sum(x => x.Stock),
+                Damaged = group.Sum(x => x.DamagedStock),
                 LowStock = group.Count(x => x.Stock > 0 && x.Stock <= x.LowStockThreshold),
                 OutOfStock = group.Count(x => x.Stock <= 0)
             })
@@ -92,8 +94,13 @@ public sealed class InventoryController : Controller
         var expiring = await _lots.GetExpiringAsync(organizationId, MarketplaceSync.Services.Inventory.InventoryLotService.WarningDays, 100, cancellationToken);
         var nextExpiry = await _lots.GetNextExpiryByVariantAsync(organizationId, variants.Select(v => v.Variant.Id).ToList(), cancellationToken);
 
+        var status = await statusService.GetAsync(organizationId, cancellationToken);
         return View(new InventoryIndexViewModel
         {
+            Status = status,
+            ReservedUnits = status.Values.Sum(s => s.Reserved),
+            InTransitUnits = status.Values.Sum(s => s.InTransit),
+            DamagedUnits = summary?.Damaged ?? 0,
             ExpiringLots = expiring,
             NextExpiryByVariant = nextExpiry,
             Variants = variants,
@@ -107,6 +114,26 @@ public sealed class InventoryController : Controller
             StockReserve = await _dbContext.AutomationSettings.AsNoTracking()
                 .Where(a => a.OrganizationId == organizationId).Select(a => a.StockReserve).FirstOrDefaultAsync(cancellationToken)
         });
+    }
+
+    /// <summary>Aparta piezas dañadas, las recupera o las da de baja.</summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Damaged(int variantId, int units, string damagedAction, string? notes,
+        [FromServices] MarketplaceSync.Services.Inventory.InventoryStatusService status, CancellationToken cancellationToken)
+    {
+        var organizationId = await _organizationContext.RequireCurrentOrganizationIdAsync(cancellationToken);
+        try
+        {
+            var (message, error) = await status.MoveDamagedAsync(organizationId, variantId, units, damagedAction, notes,
+                User.FindFirstValue(ClaimTypes.NameIdentifier), cancellationToken);
+            TempData[error is null ? "Success" : "Error"] = message ?? error;
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound();
+        }
+        return RedirectToAction(nameof(Index));
     }
 
     [HttpPost]
