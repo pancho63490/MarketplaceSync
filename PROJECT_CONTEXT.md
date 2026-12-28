@@ -182,6 +182,13 @@ Convertir MarketplaceSync en un ERP omnicanal para vendedores, tomando UpSeller 
 
 - `/Ai` (Configuración → Inteligencia artificial): el dueño del primer negocio con usuarios pone, prueba o quita la llave de Claude. Tabla `AiSettings` (una fila, cifrada con `SecretCipher`); `AiKeyStore` la tiene en memoria y le gana a `Anthropic__ApiKey`. Solo se muestran los últimos 4 caracteres. Sin `Security__EncryptionKey` no se guarda.
 
+## Búsqueda en Mercado Libre y llamadas a la IA (27 dic 2026)
+
+- Mercado Libre cerró `/sites/MLM/search` y `/items/{id}` ajenos (403). El agente busca con `CatalogMarketService`: `/products/search`, `/products/{id}`, `/products/{id}/items` y `/highlights`. No da piezas vendidas; la demanda se estima por número de vendedores y lugar en más vendidos. Un bloqueo se reporta como tal, no como «no hay ventas». «Más vendidos» usa la oferta más baja cuando el catálogo no tiene ganador.
+- El agente no importa si el código calcula menos de la ganancia mínima; sin precio de Mercado Libre importa como máximo 3 borradores por encargo, marcados «Falta confirmar precio y demanda».
+- `ClaudeClient`: los modelos actuales rechazan `temperature` y piensan dentro de `max_tokens`. Haiku va con `thinking: disabled`; los demás con `effort` y espacio extra. `LastProblem` dice por qué falló y el Asistente lo muestra. Antes de esto fallaban el Asistente y los textos con IA, aunque «Probar la IA» dijera que funcionaba.
+- Probado con simuladores que aplican esas reglas; falta confirmar la búsqueda del catálogo con la cuenta real.
+
 ## Verificación pendiente
 
 - 27 dic 2026 (simulador local y PostgreSQL 16): 36 pruebas automáticas; recorrido de registro a etiqueta, 47 pantallas, aislamiento entre negocios y actualización de una base de la versión anterior sin pérdida de datos. Nada se probó contra Mercado Libre, eBay ni Telegram reales.

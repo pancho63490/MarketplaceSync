@@ -461,7 +461,7 @@ public sealed class PostSaleService
             "Eres el vendedor de una tienda de refacciones en Mercado Libre México. Escribe la respuesta al último mensaje del comprador: " +
             "amable, clara, en español de México, máximo 300 caracteres, sin teléfonos, correos, links ni datos de contacto, " +
             "sin prometer fechas que no sabes. Si piden algo que no puedes saber, pregunta lo necesario. Devuelve solo el texto.",
-            prompt.ToString(), 300, 0.3, cancellationToken);
+            prompt.ToString(), 300, cancellationToken);
         if (string.IsNullOrWhiteSpace(reply))
             return null;
         var (clean, _) = CleanContact(reply.Replace("**", "").Replace("__", "").Trim().Trim('"'));

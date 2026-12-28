@@ -240,7 +240,7 @@ public sealed class TitleQuality
                   símbolos, emojis, teléfonos o links.
                 Responde solo con el título.
                 """,
-                prompt, 120, 0.2, cancellationToken);
+                prompt, 120, cancellationToken);
             var line = (reply ?? string.Empty).Trim().Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim().Trim('"', '“', '”', '*', '.') ?? string.Empty;
             line = Regex.Replace(line, @"^(t[ií]tulo|title)\s*:\s*", "", RegexOptions.IgnoreCase).Trim();
             var suggestion = Clean(line);

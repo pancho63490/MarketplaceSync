@@ -327,7 +327,6 @@ public sealed class MercadoLibreQuestionService : IMercadoLibreQuestionService
             system,
             $"DATOS DEL PRODUCTO:\n{facts}\nPREGUNTA DEL COMPRADOR:\n{question.Text}",
             500,
-            0.2,
             cancellationToken);
 
         if (string.IsNullOrWhiteSpace(raw))

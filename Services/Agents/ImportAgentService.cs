@@ -22,6 +22,7 @@ namespace MarketplaceSync.Services.Agents;
 public sealed class ImportAgentService
 {
     private const int MaxTurns = 30;
+    private const string Unconfirmed = "Falta confirmar precio y demanda en Mercado Libre. ";
     private static readonly CultureInfo Mx = CultureInfo.GetCultureInfo("es-MX");
 
     private readonly AppDbContext _context;
@@ -36,9 +37,8 @@ public sealed class ImportAgentService
     private readonly MarketplaceSync.Web.Services.ProductExtractorService _extractor;
     private readonly ProductTitleTranslator _titleTranslator;
     private readonly IMercadoLibreAuthService _mlAuth;
-    private readonly IHttpClientFactory _httpClientFactory;
-    private readonly IConfiguration _configuration;
     private readonly MarketplaceSync.Services.MarketInsights.CompetitorService _competitors;
+    private readonly MarketplaceSync.Services.MercadoLibre.CatalogMarketService _catalog;
 
     public ImportAgentService(
         AppDbContext context,
@@ -53,17 +53,15 @@ public sealed class ImportAgentService
         MarketplaceSync.Web.Services.ProductExtractorService extractor,
         ProductTitleTranslator titleTranslator,
         IMercadoLibreAuthService mlAuth,
-        IHttpClientFactory httpClientFactory,
-        IConfiguration configuration,
-        MarketplaceSync.Services.MarketInsights.CompetitorService competitors)
+        MarketplaceSync.Services.MarketInsights.CompetitorService competitors,
+        MarketplaceSync.Services.MercadoLibre.CatalogMarketService catalog)
     {
+        _catalog = catalog;
         _competitors = competitors;
         _ebay = ebay;
         _extractor = extractor;
         _titleTranslator = titleTranslator;
         _mlAuth = mlAuth;
-        _httpClientFactory = httpClientFactory;
-        _configuration = configuration;
         _context = context;
         _claude = claude;
         _radar = radar;
@@ -77,8 +75,8 @@ public sealed class ImportAgentService
     private const string SystemPrompt = """
         Eres el agente de importación de una tienda de Mercado Libre México. El vendedor compra en El Paso (Amazon, eBay, Walmart,
         RockAuto) y cruza a Ciudad Juárez; vende sobre todo refacciones de auto y también dulces y bebidas americanas.
-        Tu trabajo: decidir qué productos del Radar vale la pena importar al catálogo (quedan preparados con IA, sin publicar;
-        se publican solos cuando el vendedor recibe la mercancía).
+        Tu trabajo: decidir qué productos del Radar vale la pena importar al catálogo (quedan preparados con IA como borrador;
+        el vendedor los revisa y los publica).
 
         Cómo trabajar:
         1. Llama a ver_reglas para saber cuántos puedes importar hoy y la ganancia mínima.
@@ -101,24 +99,29 @@ public sealed class ImportAgentService
     private const string RequestPrompt = """
 
         ENCARGO DEL VENDEDOR: además del Radar, el vendedor te pidió buscar algo concreto. Para eso:
-        1. Busca en Mercado Libre (buscar_en_mercado_libre) qué se vende de eso y a qué precio: es la demanda.
-           Elige productos concretos que se venden bien (con marca y número de parte o presentación clara).
+        1. Busca en Mercado Libre (buscar_en_mercado_libre) qué se vende de eso y a qué precio. La búsqueda es en su catálogo:
+           no da piezas vendidas; la demanda se nota en cuántos vendedores lo tienen y en su lugar entre los más vendidos.
+           Usa búsquedas cortas en español (ej. "faro Ford Ranger 2020", "balatas Jetta 2014"), y quédate con productos concretos
+           con marca y número de parte o presentación clara. Un resultado puede no tener que ver con lo pedido: ignóralo.
         2. Para cada uno, busca la MISMA pieza en eBay (buscar_en_ebay) con marca + número de parte o modelo exacto.
-        3. Calcula la ganancia (calcular_ganancia) con el costo + envío de eBay y el precio al que se vende en Mercado Libre.
+        3. Calcula la ganancia (calcular_ganancia) con el costo + envío de eBay y precio_mas_bajo_mxn: para vender hay que competir con ese.
         4. Si coincide y deja al menos la ganancia mínima, impórtalo con importar_link (link de eBay, costo y precio de referencia).
         Si el encargo es copiar a una tienda (trae su vendedor_id), usa ver_productos_de_tienda y empieza por lo que más vende;
         busca la misma pieza en eBay y solo importa lo que deje ganancia con el precio al que ellos lo venden.
+        Si la pieza está en eBay con marca y número de parte claros y es justo lo que pidió, pero el catálogo no tiene su precio,
+        puedes importar hasta 3 así como borrador: deja precio_ml_mxn vacío y di en el motivo que falta confirmar precio y demanda.
+        Nunca inventes un precio ni digas que se vende bien si no lo viste.
         No importes genéricos sin marca, réplicas, ni cosas que no se pueden cruzar. Si no encuentras nada que convenga, dilo claro
         en el resumen y sugiere qué buscar en su lugar.
         """;
 
     private static readonly JsonArray RequestTools = JsonNode.Parse("""
         [
-          {"name":"buscar_en_mercado_libre","description":"Busca en Mercado Libre México: títulos, precios y vendidos de lo que se vende para esa búsqueda, y la categoría.","input_schema":{"type":"object","properties":{"busqueda":{"type":"string"}},"required":["busqueda"]}},
+          {"name":"buscar_en_mercado_libre","description":"Busca en Mercado Libre México: productos del catálogo con marca, número de parte, precio más bajo, precio medio, cuántos los venden, y los más vendidos de la categoría.","input_schema":{"type":"object","properties":{"busqueda":{"type":"string"}},"required":["busqueda"]}},
           {"name":"ver_productos_de_tienda","description":"Productos de una tienda de la competencia en Mercado Libre (ordenados por vendidos): título, precio, vendidos. Úsalo cuando el encargo pida copiar a una tienda.","input_schema":{"type":"object","properties":{"vendedor_id":{"type":"string"},"busqueda":{"type":"string","description":"Opcional: filtrar sus productos."}},"required":["vendedor_id"]}},
           {"name":"buscar_en_ebay","description":"Busca en eBay US artículos nuevos de precio fijo enviados a El Paso: título, precio, envío, marca, condición y link.","input_schema":{"type":"object","properties":{"busqueda":{"type":"string","description":"En inglés, con marca y número de parte o modelo."},"limite":{"type":"integer"}},"required":["busqueda"]}},
           {"name":"calcular_ganancia","description":"Ganancia por pieza en Mercado Libre con tus costos de cruce: costo en dólares (más envío) contra el precio de venta en pesos.","input_schema":{"type":"object","properties":{"costo_usd":{"type":"number"},"envio_usd":{"type":"number"},"precio_ml_mxn":{"type":"number"}},"required":["costo_usd","precio_ml_mxn"]}},
-          {"name":"importar_link","description":"Importa al catálogo el producto de ese link (eBay u otra tienda) y lo prepara con IA, sin publicar.","input_schema":{"type":"object","properties":{"link":{"type":"string"},"costo_usd":{"type":"number"},"precio_ml_mxn":{"type":"number","description":"Precio al que se vende en Mercado Libre (referencia)."},"titulo_ml":{"type":"string","description":"Cómo se llama en Mercado Libre (referencia para no repetir)."},"motivo":{"type":"string"}},"required":["link","motivo"]}}
+          {"name":"importar_link","description":"Importa al catálogo el producto de ese link (eBay u otra tienda) y lo prepara con IA, sin publicar.","input_schema":{"type":"object","properties":{"link":{"type":"string"},"costo_usd":{"type":"number","description":"Precio de eBay más su envío."},"precio_ml_mxn":{"type":"number","description":"Precio más bajo que viste en Mercado Libre. Vacío si no lo encontraste."},"titulo_ml":{"type":"string","description":"Cómo se llama en Mercado Libre (referencia para no repetir)."},"motivo":{"type":"string"}},"required":["link","motivo"]}}
         ]
         """)!.AsArray();
 
@@ -306,7 +309,7 @@ public sealed class ImportAgentService
                                 output = "No: ya llegaste al límite de este encargo. Llama a terminar.";
                                 break;
                             }
-                            var (linkOk, linkText) = await ImportLinkAsync(run, Str(input, "link"), Dec(input, "costo_usd"), Str(input, "titulo_ml"), Str(input, "motivo"), cancellationToken);
+                            var (linkOk, linkText) = await ImportLinkAsync(run, Str(input, "link"), Dec(input, "costo_usd"), Str(input, "titulo_ml"), Str(input, "motivo"), Dec(input, "precio_ml_mxn"), settings, cancellationToken);
                             if (linkOk) imported++;
                             output = linkText;
                             break;
@@ -473,8 +476,6 @@ public sealed class ImportAgentService
 
     // ── Herramientas de encargo ──
 
-    private string MlApiBase => _configuration["MercadoLibre:ApiBaseUrl"] is { Length: > 0 } v ? v.TrimEnd('/') : "https://api.mercadolibre.com";
-
     private async Task<string> SearchMercadoLibreAsync(Guid org, string? query, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(query))
@@ -489,49 +490,27 @@ public sealed class ImportAgentService
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested) { _logger.LogInformation(exception, "No ML token for agent search."); }
         }
 
-        var client = _httpClientFactory.CreateClient();
-        async Task<JsonDocument?> GetAsync(string path)
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, MlApiBase + path);
-            if (token is not null) request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-            using var response = await client.SendAsync(request, cancellationToken);
-            return response.IsSuccessStatusCode ? JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken)) : null;
-        }
+        if (token is null)
+            return "No se puede buscar: la cuenta de Mercado Libre no está conectada. Dilo en el resumen.";
 
-        var q = Uri.EscapeDataString(query.Trim());
-        using var search = await GetAsync($"/sites/MLM/search?q={q}&limit=15");
-        if (search is not null && search.RootElement.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array && results.GetArrayLength() > 0)
+        var found = await _catalog.SearchAsync(token, query, cancellationToken);
+        if (found.Problem is not null)
+            return $"Falló la búsqueda: {found.Problem} No significa que no se venda. Si pasa otra vez, termina y dilo tal cual en el resumen.";
+        if (found.Products.Count == 0 && found.BestSellers.Count == 0)
+            return "El catálogo de Mercado Libre no tiene nada con esas palabras. Prueba en español, con menos palabras, o con marca y número de parte.";
+        static object Row(MarketplaceSync.Services.MercadoLibre.CatalogProduct p) => new
         {
-            var rows = results.EnumerateArray().Select(r => new
-            {
-                titulo = Str(r, "title"),
-                precio_mxn = Dec(r, "price"),
-                vendidos = Int(r, "sold_quantity"),
-                condicion = Str(r, "condition"),
-                link = Str(r, "permalink")
-            }).ToList();
-            return JsonSerializer.Serialize(new { busqueda = query, resultados = rows });
-        }
-
-        // Sin búsqueda abierta: categoría probable y sus más vendidos.
-        using var domains = await GetAsync($"/sites/MLM/domain_discovery/search?q={q}&limit=1");
-        var categoryId = domains?.RootElement.ValueKind == JsonValueKind.Array && domains.RootElement.GetArrayLength() > 0
-            ? Str(domains.RootElement[0], "category_id") : null;
-        if (categoryId is null)
-            return "Mercado Libre no devolvió resultados para esa búsqueda. Prueba con otras palabras.";
-        var categoryName = Str(domains!.RootElement[0], "category_name");
-        using var highlights = await GetAsync($"/highlights/MLM/category/{Uri.EscapeDataString(categoryId)}");
-        var ids = highlights?.RootElement.TryGetProperty("content", out var content) == true && content.ValueKind == JsonValueKind.Array
-            ? content.EnumerateArray().Where(c => Str(c, "type") == "ITEM").Select(c => Str(c, "id")).Where(x => x is not null).Take(15).ToList()
-            : new List<string?>();
-        var items = new List<object>();
-        foreach (var id in ids)
+            nombre = p.Name, marca = p.Brand, modelo = p.Model, numero_de_parte = p.PartNumber,
+            precio_mas_bajo_mxn = p.Offers.Lowest, precio_medio_mxn = p.Offers.Middle, vendedores = p.Offers.Count,
+            lugar_en_mas_vendidos = p.BestSellerPosition, link = p.Link
+        };
+        return JsonSerializer.Serialize(new
         {
-            using var item = await GetAsync($"/items/{Uri.EscapeDataString(id!)}");
-            if (item is null) continue;
-            items.Add(new { titulo = Str(item.RootElement, "title"), precio_mxn = Dec(item.RootElement, "price"), link = Str(item.RootElement, "permalink") });
-        }
-        return JsonSerializer.Serialize(new { busqueda = query, categoria = categoryName, mas_vendidos_de_la_categoria = items });
+            busqueda = query,
+            resultados = found.Products.Select(Row),
+            categoria = found.CategoryName,
+            tambien_mas_vendidos_de_la_categoria = found.BestSellers.Select(Row)
+        });
     }
 
     private async Task<string> StoreItemsAsync(Guid org, string? sellerId, string? query, CancellationToken cancellationToken)
@@ -585,7 +564,8 @@ public sealed class ImportAgentService
         });
     }
 
-    private async Task<(bool Ok, string Text)> ImportLinkAsync(AgentRun run, string? link, decimal? costUsd, string? mlTitle, string? reason, CancellationToken cancellationToken)
+    private async Task<(bool Ok, string Text)> ImportLinkAsync(AgentRun run, string? link, decimal? costUsd, string? mlTitle, string? reason,
+        decimal? marketPrice, Web.Models.CrossBorder.CrossBorderSettings settings, CancellationToken cancellationToken)
     {
         var org = run.OrganizationId;
         if (string.IsNullOrWhiteSpace(link) || !Uri.TryCreate(link.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
@@ -593,6 +573,20 @@ public sealed class ImportAgentService
         if (uri.Host.Contains("mercadoli", StringComparison.OrdinalIgnoreCase))
             return (false, "Ese link es de Mercado Libre; importa el de la tienda donde se compra.");
         link = uri.ToString();
+
+        // Las cuentas no se dejan solo al criterio de la IA.
+        if (marketPrice is > 0 && costUsd is > 0)
+        {
+            var profit = _pricing.CalculateProfitFromLandedCost(_pricing.LandedCostMxn(costUsd.Value, "USD", settings), marketPrice.Value, settings, null).NetProfitMxn;
+            if (profit < settings.MinProfitAmountMxn)
+                return (false, $"No lo importé: a {marketPrice.Value.ToString("C0", Mx)} deja {profit.ToString("C0", Mx)}, menos del mínimo de {settings.MinProfitAmountMxn.ToString("C0", Mx)}.");
+        }
+        else if (marketPrice is not > 0)
+        {
+            if (await _context.AgentSteps.CountAsync(s => s.AgentRunId == run.Id && s.Reason != null && s.Reason.StartsWith(Unconfirmed), cancellationToken) >= 3)
+                return (false, "No: ya importaste 3 sin precio de Mercado Libre. Busca otros con precio o termina.");
+            reason = Unconfirmed + reason;
+        }
 
         var cleanLink = MarketplaceSync.Web.Helpers.UrlCleaner.CleanSourceUrl(link);
         if (await _context.Products.AnyAsync(p => p.OrganizationId == org && (p.SourceUrl == link || p.SourceUrl == cleanLink), cancellationToken))

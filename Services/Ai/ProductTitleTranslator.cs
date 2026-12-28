@@ -45,7 +45,6 @@ public sealed class ProductTitleTranslator
                     """,
                     title.Trim(),
                     120,
-                    0.1,
                     cancellationToken);
 
                 var clean = CleanAiTitle(translated);

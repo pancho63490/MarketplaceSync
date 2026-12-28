@@ -241,7 +241,6 @@ public sealed class SourceSearchQueryBuilder
             TranslationSystemPrompt,
             $"Title: {title}\nBrand: {brand ?? "-"}\nModel: {model ?? "-"}",
             60,
-            0.1,
             cancellationToken);
 
         if (string.IsNullOrWhiteSpace(text))

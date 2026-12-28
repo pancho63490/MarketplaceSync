@@ -13,12 +13,16 @@ public sealed class MercadoLibreBestSellerService : IMercadoLibreBestSellerServi
     private readonly ILogger<MercadoLibreBestSellerService> _logger;
     private readonly string _apiBase;
 
+    private readonly CatalogMarketService? _catalog;
+
     public MercadoLibreBestSellerService(
         IHttpClientFactory httpClientFactory,
         IMemoryCache cache,
         IConfiguration configuration,
-        ILogger<MercadoLibreBestSellerService> logger)
+        ILogger<MercadoLibreBestSellerService> logger,
+        CatalogMarketService? catalog = null)
     {
+        _catalog = catalog;
         var configured = configuration["MercadoLibre:ApiBaseUrl"];
         _apiBase = string.IsNullOrWhiteSpace(configured) ? "https://api.mercadolibre.com" : configured.TrimEnd('/');
         _httpClientFactory = httpClientFactory;
@@ -181,6 +185,11 @@ public sealed class MercadoLibreBestSellerService : IMercadoLibreBestSellerServi
                         (buyBox.ValueKind == JsonValueKind.Object ? ReadDecimal(buyBox, "price") : null);
             var currencyId = ReadString(root, "currency_id") ??
                              (buyBox.ValueKind == JsonValueKind.Object ? ReadString(buyBox, "currency_id") : null);
+
+            // Sin ganador del catálogo, el precio de referencia es la oferta más baja.
+            if (price is null && type.Equals("PRODUCT", StringComparison.OrdinalIgnoreCase) && _catalog is not null &&
+                (await _catalog.OffersAsync(id, accessToken, cancellationToken)).Lowest is { } lowest)
+                (price, currencyId) = (lowest, "MXN");
 
             return new MercadoLibreBestSellerItem(
                 position,

@@ -133,14 +133,13 @@ public sealed class AssistantController : Controller
             system,
             turns,
             900,
-            0.3,
             string.IsNullOrWhiteSpace(model) ? DefaultAssistantModel : model,
             cancellationToken);
 
         return Json(new
         {
             configured = true,
-            reply = reply ?? "No pude responder en este momento. Intenta de nuevo en unos segundos."
+            reply = reply ?? "No pude responder. " + (_claude.LastProblem ?? "Intenta de nuevo en unos segundos.")
         });
     }
 

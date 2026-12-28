@@ -43,7 +43,7 @@ public sealed class AiController : Controller
     public async Task<IActionResult> Save(string? apiKey, CancellationToken cancellationToken)
     {
         if (!await CanManageAsync(cancellationToken))
-            return Forbid();
+            return NotFound();
         apiKey = Regex.Replace(apiKey ?? string.Empty, @"\s", string.Empty);
         if (!Regex.IsMatch(apiKey, @"^sk-ant-[A-Za-z0-9_-]{20,400}$"))
         {
@@ -73,7 +73,7 @@ public sealed class AiController : Controller
     public async Task<IActionResult> Test(CancellationToken cancellationToken)
     {
         if (!await CanManageAsync(cancellationToken))
-            return Forbid();
+            return NotFound();
         var (ok, message) = await _claude.TestAsync(cancellationToken);
         TempData[ok ? "Success" : "Error"] = message;
         return RedirectToAction(nameof(Index));
@@ -84,7 +84,7 @@ public sealed class AiController : Controller
     public async Task<IActionResult> Remove(CancellationToken cancellationToken)
     {
         if (!await CanManageAsync(cancellationToken))
-            return Forbid();
+            return NotFound();
         await _keys.SaveAsync(_context, null, User.FindFirstValue(ClaimTypes.NameIdentifier), cancellationToken);
         TempData["Success"] = _claude.IsConfigured
             ? "Quité la llave de la app. Ahora se usa la que está en el servidor."

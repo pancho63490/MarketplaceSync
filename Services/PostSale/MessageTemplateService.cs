@@ -118,7 +118,7 @@ public sealed class MessageTemplateService
             var answer = await _claude.CompleteAsync(
                 "Eres el vendedor de una tienda de refacciones en Mercado Libre México. Elige la respuesta guardada que contesta " +
                 "directamente el mensaje del comprador. Responde solo con el número; responde 0 si ninguna lo contesta bien.",
-                prompt.ToString(), 5, 0, cancellationToken);
+                prompt.ToString(), 5, cancellationToken);
             var digits = new string((answer ?? string.Empty).Where(char.IsDigit).ToArray());
             return int.TryParse(digits, out var n) && n >= 1 && n <= templates.Count ? templates[n - 1] : null;
         }

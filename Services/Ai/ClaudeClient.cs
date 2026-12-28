@@ -67,9 +67,8 @@ public sealed class ClaudeClient
         string system,
         string userMessage,
         int maxTokens,
-        double temperature = 0.2,
         CancellationToken cancellationToken = default) =>
-        ChatAsync(system, new[] { new ChatTurn("user", userMessage) }, maxTokens, temperature, null, cancellationToken);
+        ChatAsync(system, new[] { new ChatTurn("user", userMessage) }, maxTokens, null, cancellationToken);
 
     /// <summary>
     /// Conversación de varios turnos (user/assistant alternados, empezando por user).
@@ -79,7 +78,6 @@ public sealed class ClaudeClient
         string system,
         IReadOnlyList<ChatTurn> turns,
         int maxTokens,
-        double temperature = 0.3,
         string? modelOverride = null,
         CancellationToken cancellationToken = default)
     {
@@ -101,14 +99,10 @@ public sealed class ClaudeClient
             });
         }
 
-        var payload = new JsonObject
-        {
-            ["model"] = string.IsNullOrWhiteSpace(modelOverride) ? Model : modelOverride,
-            ["max_tokens"] = maxTokens,
-            ["temperature"] = temperature,
-            ["system"] = system,
-            ["messages"] = messages
-        };
+        LastProblem = null;
+        var payload = BuildTextPayload(string.IsNullOrWhiteSpace(modelOverride) ? Model : modelOverride.Trim(), maxTokens);
+        payload["system"] = system;
+        payload["messages"] = messages;
 
         try
         {
@@ -131,6 +125,7 @@ public sealed class ClaudeClient
                     "Claude API returned HTTP {StatusCode}: {Body}",
                     (int)response.StatusCode,
                     body.Length > 800 ? body[..800] : body);
+                LastProblem = Explain((int)response.StatusCode, body, payload["model"]!.GetValue<string>());
                 return null;
             }
 
@@ -155,8 +150,48 @@ public sealed class ClaudeClient
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(exception, "Claude API call failed.");
+            LastProblem = "No se pudo conectar con Claude desde el servidor. Intenta de nuevo en unos minutos.";
             return null;
         }
+    }
+
+    /// <summary>Por qué no contestó la última llamada de texto, en palabras del vendedor (null = contestó).</summary>
+    public string? LastProblem { get; private set; }
+
+    /// <summary>
+    /// Los modelos actuales ya no aceptan temperature y piensan antes de responder, y ese pensamiento sale de max_tokens.
+    /// En Haiku se apaga (textos cortos); en los demás se pide el mínimo y se deja espacio para que quepa la respuesta.
+    /// </summary>
+    private static JsonObject BuildTextPayload(string model, int maxTokens) =>
+        model.Contains("haiku", StringComparison.OrdinalIgnoreCase)
+            ? new JsonObject { ["model"] = model, ["max_tokens"] = maxTokens, ["thinking"] = new JsonObject { ["type"] = "disabled" } }
+            : new JsonObject { ["model"] = model, ["max_tokens"] = maxTokens + 4000, ["output_config"] = new JsonObject { ["effort"] = "low" } };
+
+    private static string Explain(int status, string body, string model)
+    {
+        string? type = null, message = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var error))
+            {
+                type = error.TryGetProperty("type", out var t) ? t.GetString() : null;
+                message = error.TryGetProperty("message", out var m) ? m.GetString() : null;
+            }
+        }
+        catch (JsonException) { }
+
+                if (status == 401 || type == "authentication_error")
+            return "La clave no es válida. Crea una en platform.claude.com → Settings → API Keys (empieza con sk-ant-api) y vuelve a ponerla.";
+        if (message is not null && message.Contains("credit", StringComparison.OrdinalIgnoreCase))
+            return "La clave sirve, pero tu cuenta no tiene saldo. Carga créditos en la Consola (Billing).";
+        if (status == 403 || type == "permission_error")
+            return "La clave no tiene permiso para usar la API. Revisa la organización de la clave en la Consola.";
+        if (status == 404 || type == "not_found_error")
+            return $"La clave sirve, pero el modelo {model} no está disponible para tu cuenta. Cambia Anthropic__Model o Anthropic__AgentModel en las variables del servidor.";
+        if (status == 429)
+            return "La clave sirve, pero llegaste al límite de uso. Revisa los límites en la Consola o espera unos minutos.";
+        return $"Claude respondió con un error ({status}). Intenta de nuevo en unos minutos.";
     }
 
     /// <summary>
@@ -177,12 +212,9 @@ public sealed class ClaudeClient
 
         foreach (var model in models)
         {
-            var payload = new JsonObject
-            {
-                ["model"] = model,
-                ["max_tokens"] = 5,
-                ["messages"] = new JsonArray { new JsonObject { ["role"] = "user", ["content"] = "Responde: ok" } }
-            };
+            // Con la misma forma que las llamadas de verdad: si el modelo rechaza un ajuste, la prueba lo dice.
+            var payload = BuildTextPayload(model, 5);
+            payload["messages"] = new JsonArray { new JsonObject { ["role"] = "user", ["content"] = "Responde: ok" } };
             try
             {
                 var client = _httpClientFactory.CreateClient(HttpClientName);
@@ -197,30 +229,7 @@ public sealed class ClaudeClient
                     continue;
 
                 var body = await response.Content.ReadAsStringAsync(cancellationToken);
-                string? type = null, message = null;
-                try
-                {
-                    using var doc = JsonDocument.Parse(body);
-                    if (doc.RootElement.TryGetProperty("error", out var error))
-                    {
-                        type = error.TryGetProperty("type", out var t) ? t.GetString() : null;
-                        message = error.TryGetProperty("message", out var m) ? m.GetString() : null;
-                    }
-                }
-                catch (JsonException) { }
-
-                var status = (int)response.StatusCode;
-                if (status == 401 || type == "authentication_error")
-                    return (false, "La clave no es válida. Crea una en platform.claude.com → Settings → API Keys (empieza con sk-ant-api) y vuelve a ponerla.");
-                if (message is not null && message.Contains("credit", StringComparison.OrdinalIgnoreCase))
-                    return (false, "La clave sirve, pero tu cuenta no tiene saldo. Carga créditos en la Consola (Billing).");
-                if (status == 403 || type == "permission_error")
-                    return (false, "La clave no tiene permiso para usar la API. Revisa la organización de la clave en la Consola.");
-                if (status == 404 || type == "not_found_error")
-                    return (false, $"La clave sirve, pero el modelo {model} no está disponible para tu cuenta. Cambia Anthropic__Model o Anthropic__AgentModel en las variables del servidor.");
-                if (status == 429)
-                    return (false, "La clave sirve, pero llegaste al límite de uso. Revisa los límites en la Consola o espera unos minutos.");
-                return (false, $"Claude respondió con un error ({status}). Intenta de nuevo en unos minutos.");
+                return (false, Explain((int)response.StatusCode, body, model));
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
@@ -256,7 +265,9 @@ public sealed class ClaudeClient
         var payload = new JsonObject
         {
             ["model"] = string.IsNullOrWhiteSpace(model) ? "claude-sonnet-5-5" : model.Trim(),
-            ["max_tokens"] = maxTokens,
+            // El pensamiento sale de aquí: con poco espacio el agente se queda a medias.
+            ["max_tokens"] = maxTokens + 6000,
+            ["output_config"] = new JsonObject { ["effort"] = "medium" },
             ["system"] = system,
             ["tools"] = JsonNode.Parse(tools.ToJsonString()),
             ["messages"] = JsonNode.Parse(messages.ToJsonString())
@@ -303,7 +314,6 @@ public sealed class ClaudeClient
             system + "\nResponde únicamente con un objeto JSON válido, sin texto adicional ni bloques de código.",
             userMessage,
             maxTokens,
-            0.1,
             cancellationToken);
 
         if (string.IsNullOrWhiteSpace(text))
