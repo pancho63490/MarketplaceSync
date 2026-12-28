@@ -73,7 +73,7 @@ public sealed partial class TelegramNotificationService
         if (!Service<MarketplaceSync.Services.Ai.ClaudeClient>().IsConfigured)
         {
             await _telegram.SendMessageAsync(token, chatId,
-                $"Es «{E(listing.Title)}». Para buscarla en eBay necesito la IA: agrega <code>Anthropic__ApiKey</code> en las variables del servidor.",
+                $"Es «{E(listing.Title)}». Para buscarla en eBay necesito la IA: pon la llave en Configuración → Inteligencia artificial.",
                 replyToMessageId: userMessageId, cancellationToken: cancellationToken);
             return;
         }

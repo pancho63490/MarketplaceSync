@@ -160,7 +160,7 @@ public sealed class ImportAgentService
             {
                 if (!_claude.IsConfigured)
                 {
-                    await FinishAsync(run, AgentRunStatus.Skipped, "Los encargos necesitan IA: agrega Anthropic__ApiKey en las variables del servidor.", cancellationToken);
+                    await FinishAsync(run, AgentRunStatus.Skipped, "Los encargos necesitan IA: pon la llave en Configuración → Inteligencia artificial.", cancellationToken);
                     return run;
                 }
                 await RunAgentLoopAsync(run, settings, MaxPerRequest, cancellationToken);
@@ -188,7 +188,7 @@ public sealed class ImportAgentService
                 run.Imported = result.Prepared;
                 await FinishAsync(run, AgentRunStatus.Done,
                     $"Sin IA configurada: se prepararon {result.Prepared} con la regla de más demanda y ganancia. " +
-                    "Agrega Anthropic__ApiKey en las variables del servidor para que el agente revise cada producto.", cancellationToken);
+                    "Pon la llave en Configuración → Inteligencia artificial para que el agente revise cada producto.", cancellationToken);
                 return run;
             }
 

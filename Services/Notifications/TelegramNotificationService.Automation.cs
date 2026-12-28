@@ -31,7 +31,7 @@ public sealed partial class TelegramNotificationService
         if (!assistant.IsConfigured)
         {
             await _telegram.SendMessageAsync(token, chatId,
-                "Para platicar conmigo hace falta la llave de la IA (<code>Anthropic__ApiKey</code> en las variables del servidor). Mientras, usa /ayuda para ver los comandos.",
+                "Para platicar conmigo hace falta la llave de la IA (ponla en Configuración → Inteligencia artificial). Mientras, usa /ayuda para ver los comandos.",
                 replyToMessageId: userMessageId, cancellationToken: cancellationToken);
             return;
         }

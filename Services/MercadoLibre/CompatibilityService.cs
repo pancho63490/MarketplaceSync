@@ -118,7 +118,7 @@ public sealed class CompatibilityService
     public async Task<(List<VehicleFitment> Rows, string? Note)> SuggestAsync(Product product, CancellationToken cancellationToken = default)
     {
         if (!_claude.IsConfigured)
-            return (new List<VehicleFitment>(), "Falta la llave de la IA (Anthropic__ApiKey en las variables del servidor).");
+            return (new List<VehicleFitment>(), "Falta la llave de la IA (ponla en Configuración → Inteligencia artificial).");
 
         var system = """
             Eres experto en autopartes para el mercado de México (Mercado Libre).

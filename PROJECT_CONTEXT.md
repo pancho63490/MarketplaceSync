@@ -178,6 +178,10 @@ Convertir MarketplaceSync en un ERP omnicanal para vendedores, tomando UpSeller 
 - Migración `AddPublishingOperations`: solo agrega (una columna y dos tablas).
 - Probado con pruebas automáticas, simulador y actualización con datos. Falta el cierre con un producto real de borrador a entregado.
 
+## Llave de la IA desde la app
+
+- `/Ai` (Configuración → Inteligencia artificial): el dueño del primer negocio con usuarios pone, prueba o quita la llave de Claude. Tabla `AiSettings` (una fila, cifrada con `SecretCipher`); `AiKeyStore` la tiene en memoria y le gana a `Anthropic__ApiKey`. Solo se muestran los últimos 4 caracteres. Sin `Security__EncryptionKey` no se guarda.
+
 ## Verificación pendiente
 
 - 27 dic 2026 (simulador local y PostgreSQL 16): 36 pruebas automáticas; recorrido de registro a etiqueta, 47 pantallas, aislamiento entre negocios y actualización de una base de la versión anterior sin pérdida de datos. Nada se probó contra Mercado Libre, eBay ni Telegram reales.

@@ -1,0 +1,78 @@
+@model MarketplaceSync.Web.Controllers.AiSettingsViewModel
+@{
+    ViewData["Title"] = "Inteligencia artificial";
+}
+
+<header class="page-head">
+    <div class="page-head-text">
+        <h1 class="page-title">Inteligencia artificial</h1>
+        <p>La llave de Claude con la que la app escribe títulos, descripciones, atributos y respuestas.</p>
+    </div>
+</header>
+
+<section class="panel ai-panel" aria-labelledby="ai-key">
+    <div class="panel-head">
+        <h2 id="ai-key">Llave de Claude</h2>
+        <span class="pill @(Model.Source == "none" ? "pill-warn" : "pill-ok")">@(Model.Source == "none" ? "Sin llave" : Model.Source == "app" ? "Guardada aquí" : "Puesta en el servidor")</span>
+    </div>
+    <div class="panel-body">
+        @if (Model.Source == "app" && Model.LastFour is not null)
+        {
+            <p>Se usa la llave que termina en <strong>@Model.LastFour</strong>. Está cifrada y no se vuelve a mostrar.</p>
+        }
+        else if (Model.Source == "server")
+        {
+            <p>Se usa la llave que está en el archivo del servidor. Si pones una aquí, reemplaza a esa.</p>
+        }
+        else if (Model.Source == "none")
+        {
+            <p>Sin llave la app funciona, pero con textos básicos que tendrás que revisar más.</p>
+        }
+
+        @if (!Model.CanManage)
+        {
+            <p class="mb-0 text-muted">Solo el dueño del negocio principal puede cambiarla.</p>
+        }
+        else
+        {
+            @if (!Model.CanEncrypt)
+            {
+                <div class="alert alert-warning">El servidor todavía no tiene su llave de cifrado, así que no puedo guardar la tuya de forma segura. Actualízalo con <code>actualizar.sh</code>.</div>
+            }
+            <form asp-action="Save" method="post" class="ai-form-key" data-busy="Probando la llave…" autocomplete="off">
+                @Html.AntiForgeryToken()
+                <label for="apiKey" class="form-label">@(Model.Source == "none" ? "Pega tu llave" : "Pega la llave nueva")</label>
+                <div class="ai-key-row">
+                    <input id="apiKey" name="apiKey" type="password" class="form-control" placeholder="sk-ant-…" autocomplete="new-password" spellcheck="false" required maxlength="500" disabled="@(!Model.CanEncrypt)" />
+                    <button type="submit" class="btn btn-primary" disabled="@(!Model.CanEncrypt)">Probar y guardar</button>
+                </div>
+                <p class="form-text mb-0">La pruebo con Claude antes de guardarla. Se usa de inmediato, sin reiniciar.</p>
+            </form>
+            @if (Model.Source != "none")
+            {
+                <div class="d-flex flex-wrap gap-2 mt-3">
+                    <form asp-action="Test" method="post" data-busy="Probando…">@Html.AntiForgeryToken()<button type="submit" class="btn btn-outline-secondary btn-sm">Probar la llave actual</button></form>
+                    @if (Model.Source == "app")
+                    {
+                        <form asp-action="Remove" method="post">@Html.AntiForgeryToken()<button type="submit" class="btn btn-link btn-sm">Quitar</button></form>
+                    }
+                </div>
+            }
+        }
+    </div>
+</section>
+
+@if (Model.CanManage)
+{
+    <section class="panel ai-panel mt-3" aria-labelledby="ai-how">
+        <div class="panel-head"><h2 id="ai-how">Cómo sacar una llave</h2></div>
+        <div class="panel-body">
+            <ol class="mb-0">
+                <li>Entra a <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">la consola de Claude</a> y crea una llave.</li>
+                <li>Cópiala y pégala arriba. No la mandes por chat ni por correo.</li>
+                <li>En <strong>Billing</strong> pon poco saldo y deja apagada la recarga automática: no podrá gastar más que eso.</li>
+                <li>Borra en la consola las llaves viejas que ya no uses.</li>
+            </ol>
+        </div>
+    </section>
+}

@@ -2386,3 +2386,8 @@ body {
 .inv-table .inv-adjust { display: grid; grid-template-columns: 72px 130px auto; gap: .35rem; }
 .inv-table .inv-adjust .inv-note { grid-column: 1 / -1; width: 100%; max-width: none; }
 .inv-table .inv-num, .inv-table .inv-date { width: 100%; min-width: 0; }
+
+/* ── Inteligencia artificial ── */
+.ai-panel { max-width: 720px; }
+.ai-key-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .6rem; margin-bottom: .4rem; }
+@media (max-width: 575.98px) { .ai-key-row { grid-template-columns: minmax(0, 1fr); } }

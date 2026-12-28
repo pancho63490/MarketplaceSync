@@ -394,7 +394,7 @@ public sealed partial class TelegramNotificationService
             if (result.Missing.Count > 0)
                 html.Append("\n<b>Falta:</b> ").Append(E(string.Join(" · ", result.Missing))).Append('\n');
             if (!result.AiConfigured)
-                html.Append("\nℹ️ La IA no está configurada (Anthropic__ApiKey en las variables del servidor): solo se calculó lo básico.\n");
+                html.Append("\nℹ️ La IA no está configurada (ponla en Configuración → Inteligencia artificial): solo se calculó lo básico.\n");
             if (result.Ready && !published)
                 html.Append("\nRevisa y pulsa <b>Publicar</b>, o ábrelo en la app para ajustarlo.");
             else if (!result.Ready && !published)

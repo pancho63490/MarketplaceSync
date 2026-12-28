@@ -9,7 +9,7 @@ namespace MarketplaceSync.Services.Ai;
 /// <summary>
 /// Cliente mínimo para la API de Mensajes de Claude (Anthropic).
 /// Configuración:
-///   Anthropic:ApiKey  (o variable de entorno ANTHROPIC_API_KEY)
+///   Llave puesta en la app (AiKeyStore); si no hay, Anthropic:ApiKey (o variable de entorno ANTHROPIC_API_KEY)
 ///   Anthropic:Model   (predeterminado claude-haiku-5-5: rápido y económico para títulos y traducciones)
 ///   Anthropic:Version (encabezado anthropic-version, predeterminado 2023-06-01)
 /// Nunca lanza excepciones de red al llamador: devuelve null para que cada servicio use su respaldo por reglas.
@@ -24,12 +24,15 @@ public sealed class ClaudeClient
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _configuration;
     private readonly ILogger<ClaudeClient> _logger;
+    private readonly AiKeyStore? _keys;
 
     public ClaudeClient(
         IHttpClientFactory httpClientFactory,
         IConfiguration configuration,
-        ILogger<ClaudeClient> logger)
+        ILogger<ClaudeClient> logger,
+        AiKeyStore? keys = null)
     {
+        _keys = keys;
         _httpClientFactory = httpClientFactory;
         _configuration = configuration;
         _logger = logger;
@@ -50,6 +53,8 @@ public sealed class ClaudeClient
     {
         get
         {
+            if (_keys?.ApiKey is { Length: > 0 } saved)
+                return saved;
             var key = _configuration["Anthropic:ApiKey"];
             return string.IsNullOrWhiteSpace(key)
                 ? Environment.GetEnvironmentVariable("ANTHROPIC_API_KEY")
@@ -158,11 +163,11 @@ public sealed class ClaudeClient
     /// Prueba la clave con una llamada mínima y devuelve un mensaje claro para el vendedor
     /// (clave inválida, sin saldo, modelo no disponible, sin conexión).
     /// </summary>
-    public async Task<(bool Ok, string Message)> TestAsync(CancellationToken cancellationToken = default)
+    public async Task<(bool Ok, string Message)> TestAsync(CancellationToken cancellationToken = default, string? candidate = null)
     {
-        var apiKey = ApiKey;
+        var apiKey = candidate ?? ApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
-            return (false, "No hay clave: agrega Anthropic__ApiKey en las variables del servidor y vuelve a desplegar.");
+            return (false, "No hay clave: pon la llave en Configuración → Inteligencia artificial.");
 
         var version = _configuration["Anthropic:Version"];
         if (string.IsNullOrWhiteSpace(version))
@@ -206,7 +211,7 @@ public sealed class ClaudeClient
 
                 var status = (int)response.StatusCode;
                 if (status == 401 || type == "authentication_error")
-                    return (false, "La clave no es válida. Crea una en platform.claude.com → Settings → API Keys (empieza con sk-ant-api) y ponla en las variables del servidor.");
+                    return (false, "La clave no es válida. Crea una en platform.claude.com → Settings → API Keys (empieza con sk-ant-api) y vuelve a ponerla.");
                 if (message is not null && message.Contains("credit", StringComparison.OrdinalIgnoreCase))
                     return (false, "La clave sirve, pero tu cuenta no tiene saldo. Carga créditos en la Consola (Billing).");
                 if (status == 403 || type == "permission_error")

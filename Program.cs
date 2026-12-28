@@ -148,6 +148,7 @@ builder.Services.AddHttpClient(ClaudeClient.HttpClientName, client =>
 {
     client.Timeout = TimeSpan.FromSeconds(60);
 });
+builder.Services.AddSingleton<MarketplaceSync.Services.Ai.AiKeyStore>();
 builder.Services.AddScoped<ClaudeClient>();
 builder.Services.AddScoped<IProductAiEnricherService, ClaudeProductAiEnricherService>();
 builder.Services.AddScoped<MarketplaceSync.Services.MercadoLibre.MercadoLibreListingClient>();
@@ -257,6 +258,19 @@ if (migrateOnly || migrateAndRun)
 
     if (migrateOnly)
         return;
+}
+
+// La llave de IA puesta en la app queda lista desde el arranque.
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    try
+    {
+        await app.Services.GetRequiredService<MarketplaceSync.Services.Ai.AiKeyStore>().LoadAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+    }
+    catch (Exception exception)
+    {
+        app.Logger.LogWarning(exception, "Could not read the saved AI key; using the server variable if there is one.");
+    }
 }
 
 if (!app.Environment.IsDevelopment())

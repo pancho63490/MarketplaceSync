@@ -58,7 +58,7 @@ public sealed class AssistantController : Controller
             return Json(new
             {
                 configured = false,
-                reply = "Para usar el asistente agrega la variable `Anthropic__ApiKey` en las variables del servidor y vuelve a desplegar."
+                reply = "Para usar el asistente pon la llave en Configuración → Inteligencia artificial."
             });
         }
 
@@ -119,6 +119,7 @@ public sealed class AssistantController : Controller
             - Pedidos: /Orders
             - Productos repetidos (compararlos y unirlos sin perder piezas ni historial): /Duplicates
             - Rechazos (publicaciones que Mercado Libre no aceptó y por qué): /ListingIncidents
+            - Inteligencia artificial (poner, probar o quitar la llave de Claude): /Ai
             - Avisos por Telegram (preguntas, ventas, agotados y resumen; contestar desde Telegram): /Notifications
             - Preguntas de compradores (con respuesta sugerida por IA): /Questions  (?tab=answered)
             - Cuentas de Mercado Libre: /MercadoLibre/Status

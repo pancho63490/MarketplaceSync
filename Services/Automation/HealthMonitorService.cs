@@ -116,7 +116,7 @@ public sealed class HealthMonitorService
         // 4) Llaves que faltan para lo que sí se usa.
         var claude = _services.GetRequiredService<MarketplaceSync.Services.Ai.ClaudeClient>();
         if (!claude.IsConfigured)
-            problems.Add(new("ai-key", "La IA está apagada", "Falta Anthropic__ApiKey en las variables del servidor: no hay respuestas sugeridas, títulos, atributos ni asistente.", null));
+            problems.Add(new("ai-key", "La IA está apagada", "Falta la llave en Configuración → Inteligencia artificial: no hay respuestas sugeridas, títulos, atributos ni asistente.", "/Ai"));
         else
             checks.Add(new("IA", true, "Configurada"));
 

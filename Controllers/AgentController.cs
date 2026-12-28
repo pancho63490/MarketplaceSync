@@ -130,7 +130,7 @@ public sealed class AgentController : Controller
         }
         if (!_claude.IsConfigured)
         {
-            TempData["Error"] = "Los encargos necesitan IA: agrega Anthropic__ApiKey en las variables del servidor.";
+            TempData["Error"] = "Los encargos necesitan IA: pon la llave en Configuración → Inteligencia artificial.";
             return RedirectToAction(nameof(Index));
         }
         if (request.Length > 500) request = request[..500];

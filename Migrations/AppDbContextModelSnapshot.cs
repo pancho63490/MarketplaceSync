@@ -146,6 +146,27 @@ namespace MarketplaceSync.Web.Migrations
                     b.ToTable("AgentSteps");
                 });
 
+            modelBuilder.Entity("MarketplaceSync.Web.Models.Automation.AiSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ApiKey")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AiSettings");
+                });
+
             modelBuilder.Entity("MarketplaceSync.Web.Models.Automation.AssistantTurn", b =>
                 {
                     b.Property<long>("Id")

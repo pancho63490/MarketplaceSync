@@ -2215,7 +2215,7 @@ private async Task<IActionResult> RunAutopilotAndRedirectAsync(Guid organization
     if (result.Missing.Count > 0)
         TempData["Warning"] = "Falta: " + string.Join(" · ", result.Missing);
     if (!result.AiConfigured)
-        TempData["Error"] = "La IA no está configurada: agrega la variable Anthropic__ApiKey en las variables del servidor para que escriba títulos, descripciones y atributos.";
+        TempData["Error"] = "La IA no está configurada: pon la llave en Configuración → Inteligencia artificial para que escriba títulos, descripciones y atributos.";
 
     return RedirectToAction(preview && result.Ready ? nameof(PublishPreview) : nameof(PublishToMercadoLibre), new { id = productId });
 }
