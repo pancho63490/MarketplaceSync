@@ -164,7 +164,8 @@ Convertir MarketplaceSync en un ERP omnicanal para vendedores, tomando UpSeller 
 - `MercadoLibreListingClient`: `NeedsFamilyName`, `UseFamilyName`, `ReadSellerTitle` y `AdaptUpdateAsync` (al actualizar una publicación nueva nunca se manda `title`). Lo usan el formulario, el piloto con IA y el editor de publicaciones y títulos.
 - Una variante: se publica como producto, con su color o medida como atributo. **Varias variantes: todavía no se soporta** en estas cuentas (haría falta una publicación por variante); el formulario lo explica y no publica.
 - Si Mercado Libre pide atributos de uno en uno, el piloto completa y reintenta hasta 3 veces; el formulario, hasta 2. Lo que no se sabe queda como «Falta», nunca se inventa.
-- Probado con pruebas automáticas y con Mercado Libre simulado; falta confirmarlo con una publicación real.
+- Probado con pruebas automáticas, con Mercado Libre simulado y con una publicación real del usuario (27 dic 2026).
+- Fotos: el cambio a fondo blanco sin remove.bg solo se hace si el fondo es claro y parejo; con fondo oscuro o reflejos dañaba la pieza, así que se clasifica como `busy` y se conserva la original.
 
 ## Verificación pendiente
 

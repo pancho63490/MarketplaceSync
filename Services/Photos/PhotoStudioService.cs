@@ -54,8 +54,8 @@ public sealed class PhotoStudioService
     {
         "ok" => new("Lista", "pill-ok", "Fondo blanco, producto grande y centrado.", false),
         "fill" => new("Centrar y agrandar", "pill-warn", "El fondo es blanco pero el producto se ve chico o la foto no es cuadrada.", true),
-        "plain" => new("Fondo liso de color", "pill-warn", "El fondo es de un solo color: se cambia por blanco.", true),
-        "busy" => new("Fondo con cosas", "pill-bad", "Hay objetos o colores en el fondo: hace falta quitarlo con IA o tomar otra foto.", true),
+        "plain" => new("Fondo liso de color", "pill-warn", "El fondo es claro y de un solo color: se cambia por blanco.", true),
+        "busy" => new("Fondo con cosas", "pill-bad", "El fondo es oscuro o tiene objetos: hace falta quitarlo con IA o tomar otra foto. La app no lo cambia sola para no dañar la pieza.", true),
         "small" => new("Foto muy chica", "pill-bad", $"Mide menos de {MinSide}×{MinSide}: se puede agrandar pero se verá borrosa. Mejor busca otra foto.", true),
         "error" => new("No se pudo abrir", "pill-bad", "La tienda no dejó descargar la foto. Cambia el link de la foto.", false),
         _ => new("Sin revisar", "pill", "Todavía no se revisa.", false)
@@ -148,11 +148,11 @@ public sealed class PhotoStudioService
 
         byte[] result;
         var usedAi = false;
-        var background = BorderBackground(rgb);
+        var background = SafeBackground(rgb);
         if (check == "busy" || (check == "small" && background is null))
         {
             if (RemoveBgKey is null)
-                return new(null, "El fondo tiene cosas y no se puede limpiar solo. Agrega en las variables del servidor la clave RemoveBg__ApiKey (remove.bg) o cambia la foto por una con fondo liso.");
+                return new(null, "El fondo es oscuro o tiene cosas y no se puede limpiar solo sin dañar la pieza. Agrega en las variables del servidor la clave RemoveBg__ApiKey (remove.bg) o cambia la foto por una con fondo liso.");
             var (cut, error) = await RemoveBackgroundAsync(source, cancellationToken);
             if (cut is null)
                 return new(null, error);
@@ -258,6 +258,18 @@ public sealed class PhotoStudioService
         return near >= 0.85 ? mean : null;
     }
 
+    /// <summary>
+    /// Color del fondo solo si se puede cambiar por blanco sin dañar el producto: claro y casi idéntico en toda la orilla.
+    /// En un fondo oscuro o con reflejos, el relleno también borra las partes oscuras de la pieza.
+    /// </summary>
+    private static (double R, double G, double B)? SafeBackground(byte[] rgb)
+    {
+        if (BorderBackground(rgb) is not { } bg || 0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B < 170)
+            return null;
+        var border = BorderIndexes().ToList();
+        return border.Count(i => Dist(rgb, i, bg) < 20) >= border.Count * 0.95 ? bg : null;
+    }
+
     public static string Classify(int width, int height, byte[] rgb)
     {
         var border = BorderIndexes().ToList();
@@ -291,7 +303,7 @@ public sealed class PhotoStudioService
             var square = Math.Abs(width - height) / (double)Math.Max(width, height) <= 0.08;
             return fill >= 0.8 && square ? "ok" : "fill";
         }
-        return bg is null ? "busy" : "plain";
+        return SafeBackground(rgb) is null ? "busy" : "plain";
     }
 
     private async Task<(int W, int H, byte[] Rgb)> AnalyzeInputAsync(byte[] image, CancellationToken cancellationToken)
